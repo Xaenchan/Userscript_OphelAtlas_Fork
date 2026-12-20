@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Upstream 1.3.12 | [upstream/1.3.12](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/upstream/1.3.12) | Original author's script, preserved exactly |
 | 1.3.12.1 security | [archive/1.3.12.1-security](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/archive/1.3.12.1-security) | Exact first security-modified script; historical comparison only |
-| **1.3.12.2** | [main](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/main) | **Recommended current fork**, security, optimizations, UI, features and themes |
+| **1.3.12.2** | [main](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/main) | **Current fork**, security, optimizations, UI, features and themes |
 
 The two archived snapshots preserve their original 1.3.12 script metadata. The security snapshot is labeled 1.3.12.1 in the repository to identify its stage. An earlier main commit also used 1.3.12.1 for the full fork before this version numbering was clarified. Its contents and commit history are retained. The archived scripts should not be installed as maintained variants, in particular because they retain upstream update URLs.
 
