@@ -1,4 +1,4 @@
-// Ophel Atlas fork 1.3.12.2 | injected inside the upstream strict-mode closure.
+// Ophel Atlas fork 1.3.12.3 | injected inside the upstream strict-mode closure.
 // Keep site data in the existing adapter. Only mounted DOM nodes can supply live
 // code or destructive actions. Never cache conversation text in GM storage here.
 const forkRowsKey = "xaenchan.outlineRows.v1";
@@ -24,7 +24,7 @@ function forkUseRows() {
 // The virtualizer and the CSS must use exactly the same line box and inset.
 // Fixed slots avoid font measurement across hundreds of unmounted tree nodes.
 function forkHeight(node, rows) {
-    return 8 + 16 * (node.isUserQuery ? rows.user : rows.ai);
+    return node.xaFile || node.xaThinking ? 20 : 8 + 16 * (node.isUserQuery ? rows.user : rows.ai);
 }
 function ForkLinePicker({rows, change}) {
     const el = r.createElement;
@@ -85,70 +85,433 @@ function forkTurnMenu(turn) {
     if (triggers.length !== 1 || triggers[0].closest("ms-chat-turn") !== turn) return null;
     return triggers[0].closest('[hidden],[inert],[aria-disabled="true"]') ? null : triggers[0];
 }
-// Preserve adapter order (which can contain unmounted API rows). Merge the
-// ordered mounted anchors and blocks in one pass, without scanning per row.
-function forkOutline(items, adapter) {
-    const studio = location.hostname === "aistudio.google.com";
-    if (!studio && location.hostname !== "chatgpt.com") return items;
-    const root = studio ? document.querySelector("ms-chat-session") :
-        adapter.getOutlineExtractionContainer?.() || document.querySelector("main");
-    if (!root) return items;
-    const selector = studio ? 'ms-chat-turn .chat-turn-container.model ms-code-block' :
-        '[data-code-block="true"], [data-markdown-copy="code-block"], [data-message-author-role="assistant"] pre';
-    const blocks = root.querySelectorAll(selector);
-    if (!studio && !blocks.length) return items;
-    // Some adapters reuse their item objects. A transient menu capability must
-    // disappear when a turn is recycled, disabled or moves off the page.
-    if (studio) items = items.slice();
-    const turns = new Set(), anchors = [];
-    items.forEach((item, index) => {
-        const el = item.element;
-        if (!el?.isConnected || !root.contains(el)) return;
-        if (blocks.length) anchors.push({el,index});
-        if (studio) {
-            const turn = el.closest("ms-chat-turn");
-            if (turn && !turns.has(turn) && forkTurnMenu(turn)) {
-                items[index] = {...item, xaTurn:turn.id};
-                turns.add(turn);
-            }
-        }
-    });
-    if (!blocks.length) return items;
-    let a=0, cursor=0;
-    const result=[], counts=new Map();
-    for (const block of blocks) {
-        if (block.matches("pre") && block.closest('[data-code-block="true"],[data-markdown-copy="code-block"]')) continue;
-        if (block.closest('ms-thought-chunk,[data-message-author-role="user"],[contenteditable="true"],ms-user-query,.user-prompt-container')) continue;
-        const owner = studio ? block.closest("ms-chat-turn") :
-            block.closest('[data-message-author-role="assistant"],[data-markdown-text-style="assistant-message"],[data-turn-response="answer"]');
-        if (!owner) continue;
-        const sample = forkPreview(block);
-        if (!sample) continue;
-        while (a<anchors.length && (anchors[a].el.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)) a++;
-        const pos = a ? anchors[a-1].index + 1 : (anchors[0]?.index ?? 0);
-        while (cursor<pos) result.push(items[cursor++]);
-        const previous = items[pos-1];
-        const ordinal = (counts.get(owner)||0)+1;
-        counts.set(owner,ordinal);
-        const language = (block.dataset.language || block.dataset.testLanguage ||
-            block.querySelector("code")?.className?.match(/language-([\w+#.-]+)/)?.[1] || "Code").slice(0,30);
-        const message = owner.dataset.messageId || owner.id ||
-            block.closest("[data-dil-message-id]")?.dataset.dilMessageId ||
-            owner.closest("[data-turn-key]")?.dataset.turnKey || previous?.id || "row-"+pos;
-        const code = {element:block, isUserQuery:false, xaCode:true,
-            level:Math.min(6,(previous?.level||0)+1), id:"xa-code:"+message+":"+ordinal,
-            text:language+" · "+ordinal+"  "+sample};
-        if (studio && !turns.has(owner) && forkTurnMenu(owner)) {
-            code.xaTurn=owner.id;
-            turns.add(owner);
-        }
-        result.push(code);
+// AI Studio keeps stable turn shells while Angular removes their children. Use
+// the existing adapter's scrollbar/API labels, plus a bounded in-memory cache
+// of rows actually seen. Never keep detached elements or full code in this cache.
+const forkStudioCache = {root:null, session:"", rows:new Map()};
+let forkStudioNavigation = 0;
+const forkStudioFileSelector = "ms-file-chunk,ms-image-chunk";
+const forkStudioThoughtSelector = "ms-thought-chunk,ms-agent-activity-steps";
+const forkStudioSpecial = node => !!(node.xaCode || node.xaFile || node.xaThinking);
+function forkStudioUser(turn) {
+    return turn.matches(".user-turn") || !!turn.querySelector(".chat-turn-container.user,[data-turn-role='User']");
+}
+function forkStudioThinking(turn) {
+    return turn.matches(".thought-activity-host") ||
+        (!!turn.querySelector(forkStudioThoughtSelector) &&
+            !Array.from(turn.querySelectorAll("ms-text-chunk,ms-code-block,h1,h2,h3,h4,h5,h6")).some(el=>!el.closest(forkStudioThoughtSelector)));
+}
+function forkStudioTextTurn(turn) {
+    return forkStudioUser(turn) && (turn.matches(".text-chunk-host") ||
+        !!turn.querySelector("ms-text-chunk,ms-prompt-chunk.text-chunk"));
+}
+function forkStudioFiles(turn) {
+    return Array.from(turn.querySelectorAll(forkStudioFileSelector)).filter(el=>
+        el.closest("ms-chat-turn")===turn && !el.closest(forkStudioThoughtSelector));
+}
+function forkStudioFilename(el,index) {
+    const name=el.querySelector(".name")?.textContent?.trim() || el.getAttribute("data-file-name") ||
+        el.getAttribute("filename");
+    return (name || "File "+String(index+1).padStart(2,"0")).slice(0,200);
+}
+function forkStudioFileOnly(turn,el) {
+    const files=forkStudioFiles(turn);
+    return forkStudioUser(turn) && files.length===1 && files[0]===el && !turn.querySelector("ms-text-chunk,ms-prompt-chunk.text-chunk,textarea,[contenteditable=true]") &&
+        turn.querySelectorAll("ms-prompt-chunk").length===1 && !!el.closest("ms-prompt-chunk");
+}
+function forkStudioDirectRemove(el,kind) {
+    // Only a uniquely labeled control inside this attachment/thought. Generic
+    // "Delete" could be a different action; it is deliberately not accepted.
+    const re=kind==="file" ? /^(?:remove|delete) (?:this )?(?:file|attachment|image)$|^(?:datei|anhang|bild) (?:entfernen|löschen)$/i :
+        /^(?:remove|delete) (?:this )?(?:thinking|thought|thinking activity)$|^(?:gedanken|denkprozess) (?:entfernen|löschen)$/i;
+    const matches=Array.from(el.querySelectorAll("button[aria-label],button[title]")).filter(button=>
+        !button.disabled && button.getAttribute("aria-disabled")!=="true" &&
+        !button.closest("[hidden],[inert]") && re.test((button.getAttribute("aria-label")||button.title).trim()));
+    return matches.length===1 ? matches[0] : null;
+}
+function forkStudioMounted(turn) {
+    return !!turn.querySelector("ms-prompt-chunk,ms-text-chunk,ms-code-block,ms-file-chunk,ms-image-chunk,ms-agent-activity-steps,ms-thought-chunk,h1,h2,h3,h4,h5,h6");
+}
+function forkStudioShells(root) {
+    const turns=Array.from(root.querySelectorAll("ms-chat-turn[id]"));
+    const groups=new Map(), byId=new Map();
+    let fallback=null;
+    for(const turn of turns) {
+        const exchange=turn.closest(".chat-turn-exchange");
+        if(!exchange && (forkStudioUser(turn)||!fallback)) fallback=turn;
+        const key=exchange||fallback;
+        let group=groups.get(key);
+        if(!group) groups.set(key,group={id:turn.id,turns:[],items:[],api:[]});
+        group.turns.push(turn);
+        byId.set(turn.id,{turn,group});
     }
-    while (cursor<items.length) result.push(items[cursor++]);
+    return {turns,groups,byId};
+}
+function forkStudioSession(root,adapter) {
+    const key=location.pathname+"|"+(adapter.getSessionId?.()||"");
+    if (forkStudioCache.root!==root || forkStudioCache.session!==key) {
+        forkStudioCache.root=root;
+        forkStudioCache.session=key;
+        forkStudioCache.rows.clear();
+        forkStudioNavigation++;
+    }
+    return forkStudioCache.rows;
+}
+function forkStudioCodeBlocks(turn) {
+    return Array.from(turn.querySelectorAll("ms-code-block")).filter(el=>
+        !el.closest(forkStudioThoughtSelector) && !el.closest(".user-prompt-container"));
+}
+function forkStudioHeadingText(el) { return (el?.textContent||"").replace(/\s+/g," ").trim(); }
+// The upstream adapter has already fetched this conversation when available.
+// Reuse that data only; never initiate a new endpoint or privileged request.
+const forkStudioApiPreviews = new WeakMap(), forkStudioApiQueries = new WeakMap();
+// Index only bounded query prefixes once per API snapshot, not once per shell.
+function forkStudioQueryPrefix(value) { return String(value||"").slice(0,1024).replace(/\s+/g," ").trim().slice(0,640); }
+function forkStudioApiQuery(adapter,group,text) {
+    const data=adapter.apiOutlineData;
+    if(!data || data.sessionId!==adapter.getSessionId?.())return null;
+    const known=group.api.map(row=>Number(row.id?.match(/^aistudio-api:q(\d+):/)?.[1])).filter(Number.isInteger);
+    if(known.length && known.every(x=>x===known[0]))return {data,index:known[0]};
+    const normalized=forkStudioQueryPrefix(text);
+    if(!normalized||normalized==="User prompt (not loaded)"||!Array.isArray(data.userQueries))return null;
+    let index=forkStudioApiQueries.get(data);
+    if(!index){
+        index=new Map();
+        for(const q of data.userQueries){
+            const value=forkStudioQueryPrefix(q.text);
+            const key=value.slice(0,32);
+            let bucket=index.get(key);
+            if(!bucket)index.set(key,bucket=[]);
+            bucket.push({value,queryIndex:q.queryIndex});
+        }
+        forkStudioApiQueries.set(data,index);
+    }
+    const matches=(index.get(normalized.slice(0,32))||[]).filter(q=>q.value===normalized ||
+        normalized.length>=32 && q.value.startsWith(normalized));
+    return matches.length===1?{data,index:matches[0].queryIndex}:null;
+}
+function forkStudioApiCode(api) {
+    let byQuery=forkStudioApiPreviews.get(api.data);
+    if(!byQuery)forkStudioApiPreviews.set(api.data,byQuery=new Map());
+    if(byQuery.has(api.index))return byQuery.get(api.index);
+    const markdown=api.data.replyMarkdownByQueryIndex?.get(api.index);
+    const rows=[];
+    if(typeof markdown==="string") {
+        // Bounded one-time pass per fetched snapshot. Match full fence lines;
+        // preview text is never persisted, and copying always reads the DOM.
+        const lines=markdown.slice(0,500000).split(/\r?\n/);
+        let opening=null,sample="";
+        for(const line of lines) {
+            const fence=line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s`~]*)\s*$/);
+            if(!opening) {
+                if(fence){opening={marker:fence[1][0],length:fence[1].length,language:(fence[2]||"Code").slice(0,30)};sample="";}
+                continue;
+            }
+            if(fence && fence[1][0]===opening.marker && fence[1].length>=opening.length && !fence[2]) {
+                if(sample)rows.push({sample,language:opening.language});
+                opening=null;
+                if(rows.length>=64)break;
+            } else if(!sample&&line.trim())sample=line.trim().slice(0,110);
+        }
+    }
+    byQuery.set(api.index,rows);
+    return rows;
+}
+function forkStudioOutline(items,adapter,showUserQueries,maxLevel) {
+    const root=document.querySelector("ms-chat-session");
+    if(!root) {
+        forkStudioCache.root=null;
+        forkStudioCache.rows.clear();
+        return items;
+    }
+    const cache=forkStudioSession(root,adapter), {groups,byId}=forkStudioShells(root);
+    for(const id of cache.keys()) if(!byId.has(id)) cache.delete(id);
+    const byTurn=new Map(), unmapped=[];
+    let activeGroup=null;
+    for(const item of items) {
+        const owner=item.element?.closest?.("ms-chat-turn");
+        const nativeId=item.id?.match(/^aistudio-user:(.+)$/)?.[1];
+        const ref=byId.get(owner?.id)||byId.get(nativeId)||byId.get("turn-"+nativeId);
+        if(item.isUserQuery) activeGroup=ref?.group||null;
+        if(ref) {
+            ref.group.items.push(item);
+            if(!byTurn.has(ref.turn.id)) byTurn.set(ref.turn.id,[]);
+            byTurn.get(ref.turn.id).push(item);
+        } else if(!item.element && activeGroup && /^aistudio-api:q\d+:h\d+$/.test(item.id||"")) {
+            activeGroup.api.push(item);
+        } else unmapped.push(item);
+    }
+    const out=[];
+    for(const group of groups.values()) {
+        const users=group.turns.filter(forkStudioUser);
+        // A scrollbar marker may point at an attachment-only shell preceding
+        // the actual user text. Navigate the text shell when one is present.
+        const prompt=users.find(forkStudioTextTurn)||users.find(t=>!forkStudioMounted(t))||users[0];
+        const query=group.items.find(x=>x.isUserQuery && x.text)||group.items.find(x=>x.isUserQuery);
+        const promptContent=prompt?.querySelector(".user-prompt-container");
+        const promptIsFile=prompt && forkStudioMounted(prompt) && !forkStudioTextTurn(prompt) && forkStudioFiles(prompt).length>0;
+        let queryRow=null;
+        if(showUserQueries && prompt && !promptIsFile) {
+            const cached=cache.get(prompt.id)?.find(x=>x.isUserQuery);
+            let text=query?.text||cached?.text||"User prompt (not loaded)";
+            if(!forkStudioMounted(prompt)&&cached?.text?.startsWith(text))text=cached.text;
+            if (promptContent && forkStudioMounted(prompt) && (!query || query.isTruncated || query.element?.closest("ms-chat-turn")!==prompt)) {
+                text=adapter.extractUserQueryText?.(promptContent)?.slice(0,640)||text;
+            }
+            const menu=forkTurnMenu(prompt);
+            const row={...query,id:query?.id||"aistudio-user:"+prompt.id.replace(/^turn-/,""),level:0,
+                isUserQuery:true,text,element:forkStudioMounted(prompt)?promptContent:null,
+                xaStudioTurn:prompt.id,xaKind:"prompt",
+                xaTurn:menu?prompt.id:(!forkStudioMounted(prompt)?cache.get(prompt.id)?.find(x=>x.isUserQuery)?.xaTurn:undefined)};
+            queryRow=row;
+            out.push(row);
+        }
+        const api=forkStudioApiQuery(adapter,group,queryRow?.text||query?.text);
+        const nonTextUsers=users.filter(t=>t!==prompt&&!forkStudioTextTurn(t));
+        const attachments=api?.data.attachmentsByQueryIndex?.get(api.index);
+        const attachmentCount=(attachments?.files?.length||0)+(attachments?.images?.length||0);
+        const confirmedFileShells=attachmentCount>0&&attachmentCount===nonTextUsers.length;
+        let hasHeadings=false,hasCode=false;
+        const models=group.turns.filter(t=>!forkStudioUser(t)&&!forkStudioThinking(t));
+        for(const turn of group.turns) {
+            const mounted=forkStudioMounted(turn), prior=cache.get(turn.id)||[];
+            const user=forkStudioUser(turn), thought=forkStudioThinking(turn);
+            let rows=[];
+            if(!mounted) {
+                rows=prior.filter(x=>!x.isUserQuery).map(x=>({...x,element:null}));
+                if(!rows.length&&confirmedFileShells&&nonTextUsers.includes(turn)) {
+                    const index=nonTextUsers.indexOf(turn);
+                    rows.push({id:"xa-file:"+turn.id+":0",text:"File "+String(index+1).padStart(2,"0"),
+                        level:1,element:null,xaFile:true,xaStudioTurn:turn.id,xaKind:"file",xaOrdinal:0,xaPendingFile:true});
+                }
+            } else {
+                const menu=forkTurnMenu(turn);
+                if(user) {
+                    const files=forkStudioFiles(turn);
+                    files.forEach((element,index)=>{
+                        const direct=forkStudioDirectRemove(element,"file");
+                        rows.push({id:"xa-file:"+turn.id+":"+index,text:forkStudioFilename(element,index),
+                            level:1,element,xaFile:true,xaStudioTurn:turn.id,xaKind:"file",xaOrdinal:index,
+                            xaDirect:!!direct,xaTurn:direct||menu&&forkStudioFileOnly(turn,element)?turn.id:undefined});
+                    });
+                } else if(thought) {
+                    const element=turn.querySelector(forkStudioThoughtSelector)||turn;
+                    const direct=forkStudioDirectRemove(element,"thinking");
+                    if(menu||direct) rows.push({id:"xa-thinking:"+turn.id,text:"Thinking",level:1,
+                        element,xaThinking:true,xaStudioTurn:turn.id,xaKind:"thinking",
+                        xaDirect:!!direct,xaTurn:turn.id});
+                } else {
+                    for(const [index,element] of Array.from(turn.querySelectorAll(forkStudioThoughtSelector)).entries()) {
+                        if(forkStudioDirectRemove(element,"thinking"))rows.push({
+                            id:"xa-thinking:"+turn.id+":"+index,text:"Thinking",level:1,element,xaThinking:true,
+                            xaStudioTurn:turn.id,xaKind:"thinking",xaOrdinal:index,xaDirect:true,xaTurn:turn.id
+                        });
+                    }
+                    const headingItems=(byTurn.get(turn.id)||[]).filter(x=>!x.isUserQuery &&
+                        x.element?.isConnected && !x.element.closest(forkStudioThoughtSelector));
+                    const headings=Array.from(turn.querySelectorAll("h1,h2,h3,h4,h5,h6")).filter(el=>
+                        !el.closest(forkStudioThoughtSelector));
+                    // Use the upstream heading contract; a code block never becomes
+                    // a parent. Merge blocks in their actual document order.
+                    for(const item of headingItems) {
+                        rows.push({...item,xaStudioTurn:turn.id,xaKind:"heading",xaOrdinal:headings.indexOf(item.element)});
+                    }
+                    forkStudioCodeBlocks(turn).forEach((element,index)=>{
+                        const sample=forkPreview(element);
+                        if(!sample)return;
+                        const language=(element.dataset.testLanguage||element.dataset.language||
+                            element.querySelector("code")?.className?.match(/language-([\w+#.-]+)/)?.[1]||"Code").slice(0,30);
+                        rows.push({id:"xa-code:"+turn.id+":"+(index+1),text:language+" · "+(index+1)+"  "+sample,
+                            level:1,element,xaCode:true,xaStudioTurn:turn.id,xaKind:"code",xaOrdinal:index,xaSample:sample});
+                    });
+                    rows.sort((a,b)=>a.element===b.element?0:
+                        a.element.compareDocumentPosition(b.element)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+                    let level=0;
+                    for(const row of rows) {
+                        if(row.xaCode) row.level=level+1;
+                        else if(!row.xaThinking)level=row.level;
+                    }
+                    if(menu) {const first=rows.find(x=>!x.xaThinking);if(first)first.xaTurn=turn.id;}
+                }
+                const summaries=queryRow?.xaStudioTurn===turn.id?[queryRow,...rows]:rows;
+                // Limit cache to 512 turns and 96 rows per turn. Remove element
+                // references and transient live data. Replace when content mounts.
+                cache.delete(turn.id);
+                if(summaries.length) cache.set(turn.id,summaries.slice(0,96).map(x=>({...x,element:null})));
+            }
+            rows=rows.filter(x=>forkStudioSpecial(x)||x.level<=maxLevel);
+            hasHeadings ||= rows.some(x=>x.xaKind==="heading");
+            hasCode ||= rows.some(x=>x.xaCode);
+            out.push(...rows);
+        }
+        if(!hasHeadings) {
+            for(const item of group.api) out.push({...item,xaStudioTurn:models.length===1?models[0].id:undefined,
+                xaStudioGroup:group.id,xaKind:"heading",xaOrdinal:-1});
+        }
+        // Never duplicate mounted/cached code. Before a reply is first visited,
+        // API Markdown can provide a useful preview and a bounded jump target.
+        if(!hasCode&&api&&models.some(t=>!forkStudioMounted(t))) {
+            forkStudioApiCode(api).forEach(({sample,language},index)=>out.push({
+                id:"xa-api-code:"+group.id+":"+index,text:language+" · "+(index+1)+"  "+sample,
+                level:1,element:null,xaCode:true,xaStudioTurn:models.length===1?models[0].id:undefined,
+                xaStudioGroup:group.id,xaKind:"code",xaOrdinal:index,xaSample:sample,xaApi:true
+            }));
+        }
+    }
+    let retainedRows=0;
+    for(const rows of cache.values())retainedRows+=rows.length;
+    while(cache.size>512||retainedRows>3000){
+        const id=cache.keys().next().value;
+        retainedRows-=cache.get(id).length;
+        cache.delete(id);
+    }
+    out.push(...unmapped);
+    return out;
+}
+// Resolve by stable turn identity before acting. A placeholder's geometry can
+// change when Angular mounts it, so scroll once to the shell, wait only for
+// that turn, then let the existing outline navigation align the actual target.
+function forkStudioTarget(turn,node) {
+    if(!turn||!forkStudioMounted(turn)) return null;
+    if(node.xaKind==="prompt") return turn.querySelector(".user-prompt-container")||null;
+    if(node.xaKind==="file") {
+        const element=forkStudioFiles(turn)[node.xaOrdinal];
+        return element && (node.xaPendingFile&&forkStudioFiles(turn).length===1 || forkStudioFilename(element,node.xaOrdinal)===node.text) ? element:null;
+    }
+    if(node.xaKind==="thinking") {
+        if(node.xaDirect && Number.isInteger(node.xaOrdinal))return Array.from(turn.querySelectorAll(forkStudioThoughtSelector))[node.xaOrdinal]||null;
+        return forkStudioThinking(turn)?turn.querySelector(forkStudioThoughtSelector)||turn:null;
+    }
+    if(node.xaKind==="code") {
+        const blocks=forkStudioCodeBlocks(turn), element=blocks[node.xaOrdinal];
+        if(!node.xaApi||node.xaStudioTurn)return element&&forkPreview(element)===node.xaSample?element:null;
+        const matches=blocks.filter(el=>forkPreview(el)===node.xaSample);
+        return matches.length===1?matches[0]:null;
+    }
+    const headings=Array.from(turn.querySelectorAll("h1,h2,h3,h4,h5,h6")).filter(el=>
+        !el.closest(forkStudioThoughtSelector) && Number(el.tagName.slice(1))===node.level);
+    const text=node.text.replace(/\s+/g," ").trim();
+    const matches=headings.filter(el=>forkStudioHeadingText(el)===text ||
+        node.isTruncated && forkStudioHeadingText(el).startsWith(text));
+    if(matches.length===1)return matches[0];
+    const ordinal=Array.from(turn.querySelectorAll("h1,h2,h3,h4,h5,h6")).filter(el=>!el.closest(forkStudioThoughtSelector))[node.xaOrdinal];
+    return matches.includes(ordinal)?ordinal:null;
+}
+async function forkStudioResolve(node) {
+    const root=document.querySelector("ms-chat-session");
+    if(!root)return null;
+    const path=location.pathname, seq=++forkStudioNavigation;
+    const current=()=>seq===forkStudioNavigation && path===location.pathname && root.isConnected &&
+        document.querySelector("ms-chat-session")===root;
+    const find=()=>node.xaStudioTurn && document.getElementById(node.xaStudioTurn);
+    let turn=find(), candidates=[];
+    if(turn && root.contains(turn)) candidates=[turn];
+    else if(node.xaStudioGroup) {
+        const {groups}=forkStudioShells(root);
+        const group=Array.from(groups.values()).find(g=>g.id===node.xaStudioGroup);
+        if(group) candidates=group.turns.filter(t=>!forkStudioUser(t)&&!forkStudioThinking(t));
+    }
+    if(!candidates.length||candidates.length>4)return null;
+    // For API headings with multiple response shells, inspect only this group.
+    // Avoid sweeping the entire chat and avoid navigating a duplicate heading.
+    const hits=[];
+    for(const shell of candidates) {
+        if(!current()||!shell.isConnected)return null;
+        shell.scrollIntoView({block:"center",behavior:"instant",__bypassLock:true});
+        let target=null;
+        for(let i=0;i<20 && current();i++) {
+            await new Promise(resolve=>setTimeout(resolve,65));
+            if(!shell.isConnected||!current())return null;
+            target=forkStudioTarget(shell,node);
+            if(target)break;
+            if(forkStudioMounted(shell)&&i>=3)break;
+        }
+        if(target) hits.push({shell,target});
+        if(candidates.length===1)break;
+    }
+    if(!current()||hits.length!==1)return null;
+    const hit=hits[0];
+    if(!hit.target.isConnected) {
+        hit.shell.scrollIntoView({block:"center",behavior:"instant",__bypassLock:true});
+        for(let i=0;i<20&&current();i++) {
+            await new Promise(resolve=>setTimeout(resolve,65));
+            const target=forkStudioTarget(hit.shell,node);
+            if(target&&current())return target;
+        }
+        return null;
+    }
+    return hit.target;
+}
+
+function forkChatGPTFiles(items,adapter) {
+    if(typeof adapter.extractChatGPTFileName!=="function")return items;
+    const result=[];
+    for(const item of items) {
+        result.push(item);
+        if(!item.isUserQuery||!item.element?.isConnected)continue;
+        const message=item.element.closest('[data-message-author-role="user"]')||item.element.querySelector('[data-message-author-role="user"]');
+        const owner=message?.closest('article[data-turn="user"]')||message;
+        if(!owner || owner.querySelector("[contenteditable=true],textarea"))continue;
+        const files=[];
+        for(const element of owner.querySelectorAll('[role="group"][aria-label],[class*="file-tile"]')) {
+            if(files.some(x=>x.element.contains(element)))continue;
+            const name=adapter.extractChatGPTFileName(element);
+            if(name){files.push({element,name});}
+        }
+        for(const element of adapter.getChatGPTExportImages?.(owner)||[]) {
+            if(!adapter.isExportableChatGPTImage?.(element)||files.some(x=>x.element.contains(element)))continue;
+            files.push({element,name:element.alt?.trim()||""});
+        }
+        files.forEach(({element,name},index)=>result.push({
+            id:"xa-file:"+(message?.dataset.messageId||item.id||item.text.slice(0,80))+":"+index,
+            text:(name||"File "+String(index+1).padStart(2,"0")).slice(0,200),level:1,element,xaFile:true
+        }));
+    }
     return result;
 }
+// ChatGPT uses mounted block wrappers. AI Studio has a separate shell-aware path.
+function forkOutline(items, adapter, showUserQueries=true, maxLevel=6) {
+    if(location.hostname==="aistudio.google.com") return forkStudioOutline(items,adapter,showUserQueries,maxLevel);
+    if(location.hostname!=="chatgpt.com") return items;
+    const root=adapter.getOutlineExtractionContainer?.() || document.querySelector("main");
+    if(!root)return items;
+    const blocks=root.querySelectorAll('[data-code-block="true"], [data-markdown-copy="code-block"], [data-message-author-role="assistant"] pre');
+    if(!blocks.length)return forkChatGPTFiles(items,adapter);
+    const anchors=[];
+    items.forEach((item,index)=>{
+        const el=item.element;
+        if(el?.isConnected && root.contains(el)) anchors.push({el,index});
+    });
+    let a=0,cursor=0;
+    const result=[],counts=new Map();
+    for(const block of blocks) {
+        if(block.matches("pre") && block.closest('[data-code-block="true"],[data-markdown-copy="code-block"]'))continue;
+        if(block.closest('[data-message-author-role="user"],[contenteditable="true"]'))continue;
+        const owner=block.closest('[data-message-author-role="assistant"],[data-markdown-text-style="assistant-message"],[data-turn-response="answer"]');
+        if(!owner)continue;
+        const sample=forkPreview(block);
+        if(!sample)continue;
+        while(a<anchors.length && (anchors[a].el.compareDocumentPosition(block)&Node.DOCUMENT_POSITION_FOLLOWING))a++;
+        const pos=a?anchors[a-1].index+1:(anchors[0]?.index??0);
+        while(cursor<pos)result.push(items[cursor++]);
+        const previous=items[pos-1],ordinal=(counts.get(owner)||0)+1;
+        counts.set(owner,ordinal);
+        const language=(block.dataset.language||block.dataset.testLanguage||
+            block.querySelector("code")?.className?.match(/language-([\w+#.-]+)/)?.[1]||"Code").slice(0,30);
+        const message=owner.dataset.messageId||owner.id||
+            block.closest("[data-dil-message-id]")?.dataset.dilMessageId||
+            owner.closest("[data-turn-key]")?.dataset.turnKey||previous?.id||"row-"+pos;
+        result.push({element:block,isUserQuery:false,xaCode:true,level:(previous?.level||0)+1,
+            id:"xa-code:"+message+":"+ordinal,text:language+" · "+ordinal+"  "+sample});
+    }
+    while(cursor<items.length) result.push(items[cursor++]);
+    return forkChatGPTFiles(result,adapter);
+}
 async function forkCopyCode(node) {
-    const source = forkSource(node.element);
+    let element=node.element;
+    if((node.xaStudioTurn||node.xaStudioGroup) && (!element?.isConnected ||
+        forkStudioTarget(element.closest("ms-chat-turn"),node)!==element))element=await forkStudioResolve(node);
+    const source = forkSource(element);
     if (!source) return Fd("Code unavailable. Scroll to the reply and try again.");
     try {
         await navigator.clipboard.writeText(source);
@@ -185,44 +548,64 @@ function forkDeleteAction(menu) {
 }
 let forkMenuBusy = false;
 async function forkRemove(node) {
-    if (forkMenuBusy) return;
-    const turn = node.element?.closest("ms-chat-turn"), trigger = forkTurnMenu(turn);
-    const element = node.element, turnId = node.xaTurn;
-    const current = () => trigger && turn.id===turnId && node.element===element && element?.closest("ms-chat-turn")===turn &&
-        document.getElementById(turnId)===turn && forkTurnMenu(turn)===trigger;
-    if (!current() || trigger.getAttribute("aria-expanded")==="true") return Fd("Open the turn menu in AI Studio.");
-    forkMenuBusy = true;
+    if(forkMenuBusy)return;
+    forkMenuBusy=true;
     try {
-        const selector = '.cdk-overlay-container [role="menu"]';
-        const before = new Set(document.querySelectorAll(selector));
+        // Reveal cached targets first. Destructive actions must use the exact
+        // live target and same turn ID. No fallback to a nearby turn.
+        const turnId=node.xaTurn;
+        let element=node.element;
+        if(node.xaStudioTurn) {
+            const rect=element?.isConnected && element.getBoundingClientRect?.();
+            if(!rect || rect.bottom<0 || rect.top>window.innerHeight)element=await forkStudioResolve(node);
+        }
+        const turn=element?.closest("ms-chat-turn");
+        if(!turn || turn.id!==turnId || document.getElementById(turnId)!==turn)
+            return Fd("Turn unavailable. Scroll to it and try again.");
+        const same=()=>turn.isConnected && document.getElementById(turnId)===turn &&
+            element.isConnected && element.closest("ms-chat-turn")===turn &&
+            (!node.xaStudioTurn || forkStudioTarget(turn,node)===element);
+        if(!same())return Fd("The target changed. Try again.");
+        if(node.xaDirect) {
+            const button=forkStudioDirectRemove(element,node.xaFile?"file":"thinking");
+            if(button && same())button.click();
+            else Fd("No unique remove control found.");
+            return;
+        }
+        // File removal via a turn menu is permitted only for an isolated file
+        // turn. Thinking removal must likewise refer to a dedicated activity.
+        if(node.xaFile && !forkStudioFileOnly(turn,element) || node.xaThinking && !forkStudioThinking(turn))
+            return Fd("No independent remove action found.");
+        const trigger=forkTurnMenu(turn);
+        const current=()=>same() && forkTurnMenu(turn)===trigger;
+        if(!trigger||!current()||trigger.getAttribute("aria-expanded")==="true")
+            return Fd("Open the turn menu in AI Studio.");
+        const selector='.cdk-overlay-container [role="menu"]';
+        const before=new Set(document.querySelectorAll(selector));
         trigger.click();
-        // Wait only on an explicit click. Leave an unrecognized menu open for the user.
-        for (let i=0;i<16;i++) {
+        // Click the unique native Delete action immediately. Any site-native
+        // dialog remains untouched. Unrecognized or ambiguous menus stay open.
+        for(let i=0;i<16;i++) {
             await new Promise(resolve=>setTimeout(resolve,35));
-            if (!current()) return;
-            if (trigger.getAttribute("aria-expanded")!=="true") continue;
-            const id = trigger.getAttribute("aria-controls") || trigger.getAttribute("aria-owns");
-            const candidates = Array.from(document.querySelectorAll(selector)).filter(menu =>
-                !before.has(menu) && menu.getClientRects().length && (!id || id===menu.id));
-            if (candidates.length!==1) continue;
-            const menu = candidates[0], action = forkDeleteAction(menu);
-            if (!action) continue;
-            const preview = node.text.replace(/\s+/g," ").slice(0,95);
-            if (!window.confirm("Remove the entire "+(node.isUserQuery?"user prompt":"AI response")+" in AI Studio?\n\n"+preview)) {
-                if (current() && trigger.getAttribute("aria-expanded")==="true") trigger.click();
-                return;
-            }
-            const bound = trigger.getAttribute("aria-controls") || trigger.getAttribute("aria-owns");
-            if (current() && trigger.getAttribute("aria-expanded")==="true" && menu.isConnected &&
-                bound===id && (!bound || bound===menu.id) &&
-                forkDeleteAction(menu)===action) action.click();
+            if(!current())return;
+            if(trigger.getAttribute("aria-expanded")!=="true")continue;
+            const id=trigger.getAttribute("aria-controls")||trigger.getAttribute("aria-owns");
+            const candidates=Array.from(document.querySelectorAll(selector)).filter(menu=>
+                !before.has(menu)&&menu.getClientRects().length&&(!id||id===menu.id));
+            if(candidates.length!==1)continue;
+            const menu=candidates[0],action=forkDeleteAction(menu);
+            if(!action)continue;
+            const bound=trigger.getAttribute("aria-controls")||trigger.getAttribute("aria-owns");
+            if(current() && trigger.getAttribute("aria-expanded")==="true" && menu.isConnected &&
+                bound===id && (!bound||bound===menu.id) && forkDeleteAction(menu)===action)action.click();
             return;
         }
         Fd("No unique remove action found. Check the AI Studio menu.");
-    } finally { forkMenuBusy=false; }
+    } finally {forkMenuBusy=false;}
 }
 function ForkRemove({node}) {
-    const name = node.isUserQuery ? "Remove entire prompt in AI Studio" : "Remove entire AI response in AI Studio";
+    const name=node.xaFile?"Remove attachment in AI Studio":node.xaThinking?"Remove thinking activity in AI Studio":
+        node.isUserQuery?"Remove entire prompt turn in AI Studio":"Remove entire AI response turn in AI Studio";
     return r.createElement("button",{type:"button",className:"xa-remove",title:name,"aria-label":name,
         onClick:event=>{event.stopPropagation();forkRemove(node).catch(()=>Fd("Could not open the turn menu"));}},"×");
 }

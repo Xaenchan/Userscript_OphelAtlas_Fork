@@ -1,4 +1,4 @@
-// tests/check.cjs 1.3.12.2 | Offline regression checks for the distributed fork.
+// tests/check.cjs 1.3.12.3 | Offline regression checks for the distributed fork.
 // Node 18+. Use synthetic turns and a mock privileged API. Never contact an AI site.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -16,7 +16,7 @@ assert.equal(out.match(/GM_xmlhttpRequest\(/g).length, 1);
 assert.equal(out.match(/ophelImageRequest\(/g).length, 4);
 assert.equal(meta.match(/raw\.githubusercontent\.com\/Xaenchan\/Userscript_OphelAtlas_Fork\/main\/Ophel-Atlas\.user\.js/g).length, 2);
 assert(out.indexOf("this.treeKey===m&&") < out.indexOf("this.captureTreeState(this.tree,g)"));
-assert.match(out, /!e\.xaCode&&i\.push\(l\)/);
+assert(out.includes("!forkStudioSpecial(e)&&i.push(l)"));
 const location = {hostname:"chatgpt.com"};
 const env = {location, URL, GM_xmlhttpRequest: x => x, Fd:()=>{}, setTimeout:fn=>fn(),
     Node:{DOCUMENT_POSITION_FOLLOWING:4}, window:{}, document:{}};
@@ -56,7 +56,7 @@ for (const theme of presets.darkPresets.slice(1)) {
 // Two blocks, a heading and a later prompt. Preserve raw whitespace and order.
 const owner={dataset:{messageId:"a"}};
 const block=(source,pos)=>({pos,isConnected:true,dataset:{language:"js"},matches:()=>false,
-    closest:sel=>sel.startsWith("[data-message-author-role")?owner:
+    closest:sel=>sel.startsWith('[data-message-author-role="assistant"]')?owner:
         sel==="[data-chatgpt-copy-code]"?{getAttribute:()=>source}:null,querySelector:()=>null});
 const first=block("  x = 1;\n",2), next=block("y();",3);
 const root={contains:()=>true,querySelectorAll:()=>[first,next]};
@@ -71,7 +71,7 @@ assert.equal(env.forkSource({isConnected:true,closest:()=>null,querySelector:()=
 // Simulate the CDK overlay becoming available after an explicit user click.
 async function testRemove() {
     location.hostname="aistudio.google.com";
-    let expanded=false, clicks=0, confirm=false, controls="menu", buttons=[];
+    let expanded=false, clicks=0, controls="menu", buttons=[];
     const visible=()=>[{}];
     const action=textContent=>({textContent,getAttribute:()=>null,querySelector:()=>null,
         getClientRects:visible,click:()=>clicks++});
@@ -79,9 +79,9 @@ async function testRemove() {
     const turn={id:"turn",isConnected:true,querySelectorAll:()=>[trigger]};
     const trigger={closest:s=>s==="ms-chat-turn"?turn:null,click:()=>{expanded=!expanded},
         getAttribute:s=>s==="aria-expanded"?String(expanded):s==="aria-controls"?controls:null};
-    const node={text:"sample",xaTurn:turn.id,element:{closest:()=>turn}};
+    const node={text:"sample",xaTurn:turn.id,element:{isConnected:true,closest:()=>turn}};
     env.document={querySelectorAll:()=>expanded?[menu]:[],getElementById:()=>turn};
-    env.window.confirm=()=>confirm;
+    env.window.confirm=()=>{throw Error("unexpected script confirmation")};
     async function run(items) {
         expanded=false;
         buttons=items;
@@ -89,22 +89,52 @@ async function testRemove() {
     }
     const remove=action("Delete turn");
     await run([remove]);
-    assert(!expanded);
-    confirm=true;
+    assert.equal(clicks,1);
     for (const items of [[],[action("")],[action("Delete chat")],[remove,remove],
         [{...remove,disabled:true}],[{...remove,getClientRects:()=>[]}]]) await run(items);
     controls="unrelated";
     await run([remove]);
     controls="menu";
-    env.window.confirm=()=>{turn.id="recycled";return true};
+    turn.id="recycled";
     await run([remove]);
-    assert.equal(clicks,0);
-    turn.id="turn";
-    env.window.confirm=()=>true;
-    await run([action("Copy"),action("Nachricht löschen")]);
     assert.equal(clicks,1);
+    turn.id="turn";
+    await run([action("Copy"),action("Nachricht löschen")]);
+    assert.equal(clicks,2);
 }
-testRemove().then(()=>console.log("Ophel fork checks passed")).catch(error=>{
+// Retained file rows must resolve the actual attachment, never a different file.
+async function testStudio() {
+    location.pathname="/chat/test";
+    let mounted=false, filename="example.txt", scrollCount=0;
+    const file={isConnected:true,closest:sel=>sel==="ms-chat-turn"?turn:null,
+        querySelector:sel=>sel===".name"?{textContent:filename}:null,getAttribute:()=>null};
+    const turn={id:"stable-turn",isConnected:true,
+        querySelector:()=>mounted?file:null,querySelectorAll:()=>mounted?[file]:[],
+        scrollIntoView:()=>{mounted=true;scrollCount++}};
+    const root={isConnected:true,contains:el=>el===turn};
+    env.document={querySelector:()=>root,getElementById:id=>id===turn.id?turn:null};
+    const node={xaStudioTurn:turn.id,xaKind:"file",xaOrdinal:0,text:filename};
+    assert.equal(await env.forkStudioResolve(node),file);
+    assert.equal(scrollCount,1);
+    filename="different.txt";
+    assert.equal(await env.forkStudioResolve(node),null);
+    const adapter={getSessionId:()=>"test",apiOutlineData:{sessionId:"test",
+        userQueries:[{text:"A sufficiently long prompt for matching",queryIndex:1},{text:"duplicate",queryIndex:2},{text:"duplicate",queryIndex:3}],
+        replyMarkdownByQueryIndex:new Map([[1,"Intro\n\`\`\`js\n  sample();\n\`\`\`"]])}};
+    const match=env.forkStudioApiQuery(adapter,{api:[]},"A sufficiently long prompt for matching");
+    assert.equal(match.index,1);
+    assert.equal(env.forkStudioApiQuery(adapter,{api:[]},"duplicate"),null);
+    assert.equal(env.forkStudioApiCode(match)[0].sample,"sample();");
+    assert.equal(env.forkStudioApiCode(match)[0].language,"js");
+    const cache=env.forkStudioSession(root,adapter);
+    cache.set("test",[]);
+    assert(cache.has("test"));
+    location.pathname="/chat/other";
+    assert.equal(env.forkStudioSession(root,adapter).size,0);
+    assert.equal(env.forkHeight({xaFile:true},rows),20);
+    assert.equal(env.forkHeight({xaThinking:true},rows),20);
+}
+testRemove().then(testStudio).then(()=>console.log("Ophel fork checks passed")).catch(error=>{
     console.error(error);
     process.exitCode=1;
 });

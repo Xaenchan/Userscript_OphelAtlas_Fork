@@ -1,4 +1,4 @@
-/* Ophel 1.3.12.2 | appended inside the panel shadow root before user CSS. */
+/* Ophel 1.3.12.3 | appended inside the panel shadow root before user CSS. */
 .gh-main-panel .gh-panel-header {padding:3px 6px 3px 9px;min-height:0}
 .gh-panel-header .gh-panel-brand-title {font-size:13px}
 .gh-panel-header .gh-panel-brand-trigger {gap:5px;padding:0}
@@ -18,8 +18,8 @@
 }
 .gh-outline-tab .outline-list-virtual .outline-item .outline-item-text {
   min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:16px;
-  padding:0!important;display:-webkit-box;-webkit-box-orient:vertical;
-  -webkit-line-clamp:var(--xa-lines);max-height:calc(var(--xa-lines) * 16px);overflow:hidden;
+  padding:0!important;display:block;-webkit-line-clamp:unset;text-overflow:clip;
+  max-height:calc(var(--xa-lines) * 16px);overflow:hidden;
 }
 .gh-outline-tab .outline-list-virtual .outline-item.user-query-node {font-weight:550;font-size:12.5px!important}
 .gh-outline-tab .outline-item.user-query-node::before {display:none}
@@ -38,32 +38,36 @@
 .gh-outline-tab .outline-item.xa-starred::after {
   content:"";position:absolute;right:-1px;top:15%;bottom:15%;width:3px;border-radius:2px;background:#eda82f;z-index:8;pointer-events:none
 }
-.gh-outline-tab .outline-list-virtual .outline-item:not(:hover):not(:focus-within) .outline-item-bookmark-wrapper {
-  opacity:0!important;pointer-events:none!important
-}
-.gh-outline-tab .outline-list-virtual .outline-item:is(:hover,:focus-within) .outline-item-bookmark-wrapper {
-  opacity:1!important;pointer-events:auto!important
+/* Keep a focused row from revealing its controls after a pointer click.
+   The buttons themselves remain keyboard reachable, using focus-visible. */
+.gh-outline-tab .outline-item .outline-item-bookmark-wrapper {opacity:1!important;pointer-events:none!important;background:transparent!important}
+.gh-outline-tab .outline-item .outline-item-bookmark-btn,
+.gh-outline-tab .outline-item .outline-item-copy-btn {opacity:0!important;pointer-events:none!important;background:transparent}
+.gh-outline-tab .outline-item:hover :is(.outline-item-bookmark-wrapper,.outline-item-copy-anchor) {pointer-events:auto!important}
+.gh-outline-tab .outline-item:hover :is(.outline-item-bookmark-btn,.outline-item-copy-btn),
+.gh-outline-tab .outline-item :is(.outline-item-bookmark-btn,.outline-item-copy-btn):focus-visible {
+  opacity:1!important;pointer-events:auto!important;background:var(--gh-outline-row-hover-bg,var(--gh-bg-tertiary))
 }
 .gh-outline-tab .outline-item :is(.outline-item-bookmark-wrapper,.outline-item-copy-anchor,.outline-item-copy-btn,.outline-item-bookmark-btn) {
   height:20px;width:20px;border-radius:4px
 }
 .gh-outline-tab .outline-item .outline-item-bookmark-wrapper {right:var(--xa-right,3px)}
 .gh-outline-tab .outline-item .outline-item-copy-anchor {right:calc(var(--xa-right,3px) + 21px)}
-.gh-outline-tab .outline-item:is(:hover,:focus-within) :is(.outline-item-bookmark-wrapper,.outline-item-copy-anchor) {background:var(--gh-bg-tertiary)}
+/* Disable the upstream fade/hover background on the empty tooltip anchor. */
+.gh-outline-tab .outline-item .outline-item-copy-anchor {background:transparent!important}
 .gh-outline-tab .outline-item .outline-item-bookmark-wrapper::before,.gh-outline-tab .outline-item .outline-item-copy-btn::before {display:none}
 .gh-outline-tab .outline-item.xa-code {background:color-mix(in srgb,var(--gh-primary) 12%,var(--gh-bg-secondary));color:var(--gh-text);--xa-right:26px}
 .gh-outline-tab .xa-code .outline-item-text {font:11.5px/16px Consolas,monospace}
-.gh-outline-tab .outline-item.xa-can-remove {--xa-right:20px}
-.gh-outline-tab .outline-item.xa-code.xa-can-remove {--xa-right:43px}
+.gh-outline-tab .outline-item.xa-can-remove {--xa-right:14px}
+.gh-outline-tab .outline-item.xa-code.xa-can-remove {--xa-right:26px}
 .gh-outline-tab :is(.xa-remove,.xa-copy) {position:absolute;display:grid;place-items:center;z-index:6;border:0;padding:0;cursor:pointer;border-radius:4px}
-.gh-outline-tab .xa-remove {top:0;right:2px;width:17px;height:17px;font:600 16px/1 Arial;color:var(--gh-text-danger,#e86767);background:var(--gh-bg)}
+.gh-outline-tab .xa-remove {top:0;right:1px;width:13px;height:13px;font:600 12px/1 Arial;color:#f28b91;background:transparent}
 .gh-outline-tab .xa-remove:hover {color:white;background:#b9233e}
 .gh-outline-tab .xa-copy {right:3px;top:50%;transform:translateY(-50%);height:21px;width:21px;background:var(--gh-bg-secondary);color:var(--gh-primary)}
-.gh-outline-tab .xa-can-remove .xa-copy {right:20px}
+.gh-outline-tab .xa-code.xa-can-remove .xa-remove {right:23px}
 .gh-outline-tab .xa-copy:hover {background:var(--gh-primary);color:var(--gh-text-on-primary)}
 .gh-outline-tab .outline-list-virtual .outline-item.xa-code {padding-right:25px!important}
-.gh-outline-tab .outline-list-virtual .outline-item.xa-can-remove {padding-right:20px!important}
-.gh-outline-tab .outline-list-virtual .outline-item.xa-can-remove.xa-code {padding-right:42px!important}
+
 .gh-outline-tab .xa-lines {display:flex;align-items:center;justify-content:space-evenly;gap:6px;padding:3px 0 5px;font-size:12px;line-height:1.3;color:var(--gh-text)}
 .xa-lines label {display:flex;align-items:center;gap:6px;font-size:12px}
 .xa-lines select {appearance:auto;background:var(--gh-input-bg);color:var(--gh-text);border:1px solid var(--gh-input-border);border-radius:4px;padding:2px 4px;font:inherit}
@@ -71,3 +75,20 @@
 .gh-outline-tab :is(.xa-remove,.xa-copy,.xa-rail,.xa-lines-btn):focus-visible,.gh-panel-footer .xa-fold:focus-visible {outline:2px solid var(--gh-primary);outline-offset:-2px}
 .gh-outline-tab .outline-toolbar-btn.export-accent::after {display:none!important;animation:none!important}
 .gh-outline-tab .outline-toolbar-btn.export-accent:hover .export-icon-arrow {animation:none!important}
+
+
+/* Resize only at the upper edge; leave the entire scrolling outline available
+   for rails, row clicks and scrollbar gestures. */
+.gh-main-panel .gh-panel-resize-handle {top:0;bottom:auto;height:65px;width:7px}
+/* Compact supplemental rows do not inherit multi-line prompt geometry. */
+.gh-outline-tab .outline-list-virtual .outline-item:is(.xa-file,.xa-thinking) {
+  padding:3px 4px 3px var(--xa-indent)!important;
+  font-size:11px!important;line-height:12px;border-radius:3px!important
+}
+.gh-outline-tab .outline-list-virtual .outline-item:is(.xa-file,.xa-thinking) .outline-item-text {
+  line-height:12px;max-height:12px;white-space:nowrap;overflow:hidden;text-overflow:clip
+}
+.gh-outline-tab .outline-item.xa-file {background:color-mix(in srgb,var(--gh-secondary) 10%,var(--gh-bg-secondary));color:var(--gh-text-secondary)}
+.gh-outline-tab .outline-item.xa-file .outline-item-text::before {content:"▧  ";font-size:10px;color:var(--gh-secondary)}
+.gh-outline-tab .outline-item.xa-thinking {background:transparent;color:var(--gh-text-tertiary);font-weight:400;font-style:italic}
+.gh-outline-tab .outline-item.xa-thinking:hover {background:var(--gh-hover);color:var(--gh-text-secondary)}

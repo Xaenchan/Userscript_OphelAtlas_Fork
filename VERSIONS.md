@@ -2,9 +2,18 @@
 
 All snapshots are based on the original supplied Ophel Atlas 1.3.12 distribution. Only the full fork on main is actively maintained.
 
-## 1.3.12.2 — full fork (2026-12-20)
+## 1.3.12.3 — AI Studio navigation and compact controls (2026-12-20)
 
 Recommended installation: [Ophel-Atlas.user.js](https://raw.githubusercontent.com/Xaenchan/Userscript_OphelAtlas_Fork/main/Ophel-Atlas.user.js).
+
+- Pin as an overlay; resize only the upper panel edge. Smaller transparent deletion controls, transient hover actions, clipped labels without ellipses.
+- Stable AI Studio turn-shell navigation, bounded in-memory outline retention and reuse of existing upstream adapter data; no new network grants or requests.
+- Code rows independent of heading depth, slim attachment rows and independently removable thinking rows. Native removal actions are invoked without an additional fork confirmation, with target/label validation.
+- See [README.md](README.md) for limitations, design reasoning and maintenance notes.
+
+## 1.3.12.2 — previous full fork (2026-12-20)
+
+[Exact previous full fork](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/commit/fb96caf797325661d56b5e453bd0e216c899a927).
 
 - Security restrictions and removed sensitive integrations.
 - Reduced background work and repeated outline processing.
