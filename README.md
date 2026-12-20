@@ -1,13 +1,25 @@
 # Ophel Atlas · Xaenchan fork
 
-[Install Ophel-Atlas.user.js](https://raw.githubusercontent.com/Xaenchan/Userscript_OphelAtlas_Fork/main/Ophel-Atlas.user.js) · [Original 1.3.12](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/commit/451833c436175260b1a0439d932eeebb463dd51b) · [Upstream project](https://github.com/urzeye/ophel)
+[Install current fork](https://raw.githubusercontent.com/Xaenchan/Userscript_OphelAtlas_Fork/main/Ophel-Atlas.user.js) · [Upstream project](https://github.com/urzeye/ophel) · [Version history](VERSIONS.md)
 
-**1.3.12.1 · 2026-12-20** is a compact, permission-reduced build of urzeye's Ophel Atlas for use with ScriptCat and r3dfox. It keeps the original userscript's adapters, panel, conversation organization, prompt tools and local export. Changes are licensed under [GPL-3.0-only](LICENSE), as in the original distribution.
+**1.3.12.2 · 2026-12-20** is the maintained compact, permission-reduced build of urzeye's Ophel Atlas for ScriptCat and r3dfox. It preserves the functionality of the previously published full fork with only its version updated. Changes are licensed under [GPL-3.0-only](LICENSE).
+
+## Versions and repository layout
+
+| Version | Where | Purpose |
+| --- | --- | --- |
+| Upstream 1.3.12 | [upstream/1.3.12](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/upstream/1.3.12) | Original author's script, preserved exactly |
+| 1.3.12.1 security | [archive/1.3.12.1-security](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/archive/1.3.12.1-security) | Exact first security-modified script; historical comparison only |
+| **1.3.12.2** | [main](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/main) | **Recommended current fork**, security, optimizations, UI, features and themes |
+
+The two archived snapshots preserve their original 1.3.12 script metadata. The security snapshot is labeled 1.3.12.1 in the repository to identify its stage. An earlier main commit also used 1.3.12.1 for the full fork before this version numbering was clarified. Its contents and commit history are retained. The archived scripts should not be installed as maintained variants, in particular because they retain upstream update URLs.
+
+See [VERSIONS.md](VERSIONS.md) for precise comparisons, provenance and release notes. The root generated script is the only maintained installation path. The source additions, builder and test suite remain alongside it.
 
 ## Install and update
 
 1. Export important local data from your existing installation. Treat backups as private. Disable other Ophel copies before enabling this one to avoid duplicate observers, competing shortcuts and duplicate actions.
-2. Open the install link with ScriptCat enabled. Verify the name ends in **[Xaenchan]** and the version is **1.3.12.1**. The different name can give the fork separate userscript storage. Use Ophel's import controls for the data you need.
+2. Open the install link with ScriptCat enabled. Verify the name ends in **[Xaenchan]** and the version is **1.3.12.2**. The different name can give the fork separate userscript storage. Use Ophel's import controls for the data you need.
 3. Reload a supported chat. Use the line icon in the Outline toolbar to set the user and AI line counts. Open Customization to select a theme.
 4. Both update URLs point to the installable script on this repository's main branch. If you prefer to review every change, disable automatic updates for this script in your manager and compare commits before updating. There is no automatic upstream merge.
 
@@ -46,7 +58,7 @@ The four light preset IDs are `google-gradient`, `nordic`, `mono-pro` and `porce
 
 ## Permissions and changes from the original
 
-The baseline is the byte-for-byte **original uploaded userscript** at the commit above. Its SHA-256 is `35b617b5d8499ad0af6fb2e7972848a1fd8f650ef4864719c2ab575af8b726d1`. The previous hardened ZIP was used for comparison only. Every build starts with the original. The build preserves unrelated bundled text, author, namespace, license, localization and comments. The name, project links, support, update target and version identify the fork. The descriptions omit discontinued WebDAV claims.
+The baseline is the byte-for-byte **original uploaded userscript** at [the original commit](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/commit/451833c436175260b1a0439d932eeebb463dd51b). Its SHA-256 is `35b617b5d8499ad0af6fb2e7972848a1fd8f650ef4864719c2ab575af8b726d1`. The previous hardened ZIP was used for comparison only in the build. Its exact script is now also preserved on the security archive branch. Every build starts with the original. The build preserves unrelated bundled text, author, namespace, license, localization and comments. The name, project links, support, update target and version identify the fork. The descriptions omit discontinued WebDAV claims.
 
 | Original behavior | Fork change and reason |
 | --- | --- |

@@ -1,4 +1,4 @@
-// Ophel Atlas fork 1.3.12.1 | injected inside the upstream strict-mode closure.
+// Ophel Atlas fork 1.3.12.2 | injected inside the upstream strict-mode closure.
 // Keep site data in the existing adapter. Only mounted DOM nodes can supply live
 // code or destructive actions. Never cache conversation text in GM storage here.
 const forkRowsKey = "xaenchan.outlineRows.v1";

@@ -1,4 +1,4 @@
-// tests/check.cjs 1.3.12.1 | Offline regression checks for the distributed fork.
+// tests/check.cjs 1.3.12.2 | Offline regression checks for the distributed fork.
 // Node 18+. Use synthetic turns and a mock privileged API. Never contact an AI site.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

@@ -1,0 +1,33 @@
+# Version history
+
+All snapshots are based on the original supplied Ophel Atlas 1.3.12 distribution. Only the full fork on main is actively maintained.
+
+## 1.3.12.2 — full fork (2026-12-20)
+
+Recommended installation: [Ophel-Atlas.user.js](https://raw.githubusercontent.com/Xaenchan/Userscript_OphelAtlas_Fork/main/Ophel-Atlas.user.js).
+
+- Security restrictions and removed sensitive integrations.
+- Reduced background work and repeated outline processing.
+- Compact outline, independent line controls, hover favorites, native AI Studio removal control, code-block clipboard entries, compact header/footer, extra dark themes and simpler export control.
+- Version correction only from the [previously published full fork](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/commit/95637af2e1be88321081b0cc40fcd69cfe956187). All five occurrences of the previous version string in the generated distribution changed to 1.3.12.2; its functional code is unchanged.
+- See [README.md](README.md) for full implementation rationale, tests and limitations.
+
+## 1.3.12.1 — first security modification (archive)
+
+[Source snapshot](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/archive/1.3.12.1-security) · [Compare with upstream](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/compare/upstream/1.3.12...archive/1.3.12.1-security)
+
+Exact script extracted from the earlier hardened ZIP. Archive label 1.3.12.1; embedded version remains 1.3.12 to preserve original bytes. It retains upstream update URLs and lacks the later startup fixes and improved hardening, so it is for comparison only.
+
+SHA-256: `adbff0fb2e684f9ba3c86ad7baf9ba3e0eff357c547e20d78038515faa5cd81d`
+
+## Upstream 1.3.12 — unmodified original
+
+[Source snapshot](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/upstream/1.3.12) · [Compare with full fork](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/compare/upstream/1.3.12...main)
+
+Byte-identical original author's distribution supplied at the start of this project. It is archived as imported, with its original permissions and update configuration.
+
+SHA-256: `35b617b5d8499ad0af6fb2e7972848a1fd8f650ef4864719c2ab575af8b726d1`
+
+## Maintenance
+
+Keep upstream and security-stage snapshots as separate archival references. Build future full versions from a clean upstream distribution and increment the fork version. Do not rewrite published history. Compare the archived stages by their branch references, and use main for ongoing development.
