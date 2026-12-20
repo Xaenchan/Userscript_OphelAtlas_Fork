@@ -1,0 +1,110 @@
+// tests/check.cjs 1.3.12.1 | Offline regression checks for the distributed fork.
+// Node 18+. Use synthetic turns and a mock privileged API. Never contact an AI site.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const read = file => fs.readFileSync(path.resolve(__dirname, "..", file), "utf8");
+const out = read("Ophel-Atlas.user.js"), helpers = read("src/fork.js");
+const meta = out.split("// ==/UserScript==")[0];
+assert(out.includes(helpers) && out.includes(read("src/sidebar.css")));
+assert.equal(meta.match(/^\/\/ @match +https:\/\//gm).length, 26);
+assert.doesNotMatch(meta, /@match +(?:http:|https:\/\/\*)\/|WebDAV/);
+assert.deepEqual(meta.match(/@connect +\S+/g), ["@connect            googleusercontent.com"]);
+assert.doesNotMatch(out, /GM_(?:cookie|getTabs?|saveTab)|claudeSessionKeys|ophelAssistantMermaid/);
+assert.equal(out.match(/GM_xmlhttpRequest\(/g).length, 1);
+assert.equal(out.match(/ophelImageRequest\(/g).length, 4);
+assert.equal(meta.match(/raw\.githubusercontent\.com\/Xaenchan\/Userscript_OphelAtlas_Fork\/main\/Ophel-Atlas\.user\.js/g).length, 2);
+assert(out.indexOf("this.treeKey===m&&") < out.indexOf("this.captureTreeState(this.tree,g)"));
+assert.match(out, /!e\.xaCode&&i\.push\(l\)/);
+const location = {hostname:"chatgpt.com"};
+const env = {location, URL, GM_xmlhttpRequest: x => x, Fd:()=>{}, setTimeout:fn=>fn(),
+    Node:{DOCUMENT_POSITION_FOLLOWING:4}, window:{}, document:{}};
+vm.runInNewContext(helpers, env);
+const rows = env.forkReadRows({user:7,ai:"5"});
+assert.equal(env.forkHeight({isUserQuery:true}, rows), 40);
+assert.equal(env.forkHeight({},rows), 24);
+assert.equal(env.forkHeight({},env.forkReadRows({ai:6})),104);
+const url = "https://lh3.googleusercontent.com/res";
+for (const options of [{url,method:"POST"},{url,data:"x"},{url:"http://googleusercontent.com/"},
+    {url:"https://googleusercontent.com.example.org/"},{url:"https://a@googleusercontent.com/"},
+    {url:"https://googleusercontent.com:9999/"},{url:"file:///test"}])
+    assert.throws(()=>env.ophelImageRequest(options));
+const request=env.ophelImageRequest({url,headers:{Authorization:"test"},cookie:"test",anonymous:false});
+assert(request.anonymous && !request.cookie && !request.headers.Authorization);
+assert.equal(request.method,"GET");
+
+const lightIds=["google-gradient","mono-pro","nordic","porcelain","unicorn-dream","mint"];
+const presets=env.forkPresets({lightPresets:lightIds.map(id=>({id})),darkPresets:[{id:"classic-dark",variables:{}}]});
+assert.equal(presets.lightPresets.length,4);
+assert(!presets.lightPresets.some(x=>x.id==="unicorn-dream"));
+assert.equal(new Set(presets.darkPresets.map(x=>x.id)).size,11);
+function luminance(hex) {
+    return hex.slice(1).match(/../g).reduce((sum, pair, i) => {
+        const c = parseInt(pair,16)/255;
+        return sum + [0.2126,0.7152,0.0722][i]*(c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4);
+    },0);
+}
+for (const theme of presets.darkPresets.slice(1)) {
+    const lum = key=>luminance(theme.variables["--gh-"+key])+0.05;
+    for (const fg of ["text","text-secondary","text-tertiary","primary"])
+        for (const bg of ["bg","card-bg","code-bg"])
+            assert(lum(fg)/lum(bg)>=4.5,theme.name+" "+fg+" on "+bg);
+    assert(lum("primary")/lum("text-on-primary")>=4.5);
+}
+
+// Two blocks, a heading and a later prompt. Preserve raw whitespace and order.
+const owner={dataset:{messageId:"a"}};
+const block=(source,pos)=>({pos,isConnected:true,dataset:{language:"js"},matches:()=>false,
+    closest:sel=>sel.startsWith("[data-message-author-role")?owner:
+        sel==="[data-chatgpt-copy-code]"?{getAttribute:()=>source}:null,querySelector:()=>null});
+const first=block("  x = 1;\n",2), next=block("y();",3);
+const root={contains:()=>true,querySelectorAll:()=>[first,next]};
+const item=pos=>({id:"row"+pos,level:2,element:{isConnected:true,compareDocumentPosition:b=>pos<b.pos?4:2}});
+const result=env.forkOutline([item(1),item(4)],{getOutlineExtractionContainer:()=>root});
+assert.equal(result.map(x=>x.id).join(","),"row1,xa-code:a:1,xa-code:a:2,row4");
+assert.equal(env.forkSource(first),"  x = 1;\n");
+first.isConnected=false;
+assert.equal(env.forkSource(first),null);
+assert.equal(env.forkSource({isConnected:true,closest:()=>null,querySelector:()=>({textContent:"\n  a\n"})}),"\n  a\n");
+
+// Simulate the CDK overlay becoming available after an explicit user click.
+async function testRemove() {
+    location.hostname="aistudio.google.com";
+    let expanded=false, clicks=0, confirm=false, controls="menu", buttons=[];
+    const visible=()=>[{}];
+    const action=textContent=>({textContent,getAttribute:()=>null,querySelector:()=>null,
+        getClientRects:visible,click:()=>clicks++});
+    const menu={id:"menu",isConnected:true,querySelectorAll:()=>buttons,getClientRects:visible};
+    const turn={id:"turn",isConnected:true,querySelectorAll:()=>[trigger]};
+    const trigger={closest:s=>s==="ms-chat-turn"?turn:null,click:()=>{expanded=!expanded},
+        getAttribute:s=>s==="aria-expanded"?String(expanded):s==="aria-controls"?controls:null};
+    const node={text:"sample",xaTurn:turn.id,element:{closest:()=>turn}};
+    env.document={querySelectorAll:()=>expanded?[menu]:[],getElementById:()=>turn};
+    env.window.confirm=()=>confirm;
+    async function run(items) {
+        expanded=false;
+        buttons=items;
+        await env.forkRemove(node);
+    }
+    const remove=action("Delete turn");
+    await run([remove]);
+    assert(!expanded);
+    confirm=true;
+    for (const items of [[],[action("")],[action("Delete chat")],[remove,remove],
+        [{...remove,disabled:true}],[{...remove,getClientRects:()=>[]}]]) await run(items);
+    controls="unrelated";
+    await run([remove]);
+    controls="menu";
+    env.window.confirm=()=>{turn.id="recycled";return true};
+    await run([remove]);
+    assert.equal(clicks,0);
+    turn.id="turn";
+    env.window.confirm=()=>true;
+    await run([action("Copy"),action("Nachricht löschen")]);
+    assert.equal(clicks,1);
+}
+testRemove().then(()=>console.log("Ophel fork checks passed")).catch(error=>{
+    console.error(error);
+    process.exitCode=1;
+});
