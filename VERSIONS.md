@@ -2,6 +2,13 @@
 
 All snapshots are based on the original supplied Ophel Atlas 1.3.12 distribution. Only the full fork on main is actively maintained.
 
+## 1.3.12.6 — outline reconciliation and scroll compatibility (2026-12-22)
+
+- Preserve upstream virtual entries and recover mounted headings. Distinguish mixed response/think hosts, actual deletion and temporary unmounting. Reconcile partial API replies.
+- Coalesce structural additions/removals; retain bounded session tombstones, validate navigation targets and allow longer mount waits.
+- Relax native scroll interception for both sites, support mounted ChatGPT Work transcript units, remove per-code-block observers and retain code metadata.
+- See [README](README.md#outline-and-navigation-regression-repair-in-13126) for behavior and trade-offs.
+
 ## 1.3.12.5 — manual scrolling, deletion refresh and code line counts (2026-12-22)
 
 Recommended installation: [Ophel-Atlas.user.js](https://raw.githubusercontent.com/Xaenchan/Userscript_OphelAtlas_Fork/main/Ophel-Atlas.user.js).

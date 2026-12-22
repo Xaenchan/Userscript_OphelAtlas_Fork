@@ -1,4 +1,4 @@
-// tests/check.cjs 1.3.12.5 | Offline regression checks for the distributed fork.
+// tests/check.cjs 1.3.12.6 | Offline regression checks for the distributed fork.
 // Node 18+. Use synthetic turns and a mock privileged API. Never contact an AI site.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -17,6 +17,20 @@ assert.equal(out.match(/ophelImageRequest\(/g).length, 4);
 assert.equal(meta.match(/raw\.githubusercontent\.com\/Xaenchan\/Userscript_OphelAtlas_Fork\/main\/Ophel-Atlas\.user\.js/g).length, 2);
 assert(out.indexOf("this.treeKey===m&&") < out.indexOf("this.captureTreeState(this.tree,g)"));
 assert(out.includes("!forkStudioSpecial(e)&&i.push(l)"));
+// Visible supplemental leaves must survive hidden ancestor headings, while
+// ordinary descendants and manually hidden leaves stay hidden.
+{
+    const start=out.indexOf('const n=[],i=(e,r,xaHidden=false)=>');
+    const end=out.indexOf('})(I,Ze)',start);
+    assert(start>0&&end>start);
+    const flatten=vm.runInNewContext('(e,t)=>{'+out.slice(start,end)+'}',{forkStudioSpecial:n=>!!n.xaCode});
+    const code={index:3,xaCode:true,children:[]};
+    const normal={index:4,children:[]};
+    const heading={index:2,children:[code,normal]};
+    const prompt={index:1,children:[heading]};
+    assert.equal(flatten([prompt],{1:true,2:false,3:true,4:true}).map(r=>r.node.index).join(','),'1,3');
+    assert.equal(flatten([prompt],{1:true,2:false,3:false,4:false}).map(r=>r.node.index).join(','),'1');
+}
 const location = {hostname:"chatgpt.com"};
 const env = {location, URL, GM_xmlhttpRequest: x => x, Fd:()=>{}, setTimeout:fn=>fn(),
     Node:{DOCUMENT_POSITION_FOLLOWING:4}, window:{}, document:{}};
@@ -40,6 +54,8 @@ function testManualScroll(hostname){
         set scrollTop(value){this.top=value}
         scrollTo(options){this.scrollTop=options.top}
         scrollIntoView(){}
+        matches(selector){return hostname==="aistudio.google.com"&&selector==="ms-autoscroll-container"}
+        querySelector(){return hostname==="chatgpt.com"?{}:null}
     }
     const handlers={},window={Element,HTMLElement:Element,scrollTo(){},
         addEventListener:(type,fn)=>{handlers[type]=fn}};
@@ -54,14 +70,14 @@ function testManualScroll(hostname){
     el.scrollHeight=1000;
     el.clientHeight=100;
     el.scrollTop=200;
-    assert.equal(el.scrollTop,hostname==="chatgpt.com"?200:0);
+    assert.equal(el.scrollTop,200);
     el.scrollTop=0;
     el.scrollTop=900;
     assert.equal(el.scrollTop,0);
     handlers.wheel?.({isTrusted:true,type:"wheel"});
     el.scrollTop=900;
-    assert.equal(el.scrollTop,hostname==="chatgpt.com"?900:0);
-    now+=700;
+    assert.equal(el.scrollTop,900);
+    now+=1100;
     el.scrollTop=0;
     el.scrollTop=900;
     assert.equal(el.scrollTop,0);
@@ -178,6 +194,26 @@ async function testStudio() {
     assert.equal(env.forkHeight({xaFile:true},rows),20);
     assert.equal(env.forkHeight({xaThinking:true},rows),20);
 }
+// A partial multi-model reply must keep its missing API siblings while
+// avoiding duplicates, including repeated identical headings or code samples.
+const headings=[{text:"Same"},{text:"Same"},{text:"Other"}];
+assert.equal(env.forkStudioMissing(headings,[{text:"Same"}],x=>x.text).map(x=>x.text).join(","),"Same,Other");
+assert.equal(env.forkStudioMissing(headings,headings,x=>x.text).length,0);
+// Exercise model vs thought classification on a real shape: a thought host
+// with an independent normal heading is a mixed response, not thought-only.
+const inside={closest:()=>({})},outside={closest:()=>null};
+const host=children=>({matches:()=>true,querySelector:()=>inside,querySelectorAll:()=>children});
+assert(env.forkStudioThinking(host([inside])));
+assert(!env.forkStudioThinking(host([inside,outside])));
+assert(!env.forkStudioMounted({querySelector:()=>({childElementCount:0})}));
+const heading=(text,level)=>({textContent:text,tagName:"H"+level,closest:()=>null,isConnected:true});
+const h2=heading("Mounted heading",2),h4=heading("Deep heading",4);
+const mixed={id:"turn-mixed",querySelectorAll:()=>[h2,h4]};
+const recovered=env.forkStudioHeadingRows(mixed,{},[{id:"original",text:h2.textContent,element:h2,level:2}]);
+assert.equal(recovered.length,2);
+assert.equal(recovered[0].id,"original");
+assert.equal(recovered[1].level,4);
+assert.equal(recovered[1].xaStudioTurn,"turn-mixed");
 testRemove().then(testStudio).then(()=>console.log("Ophel fork checks passed")).catch(error=>{
     console.error(error);
     process.exitCode=1;
