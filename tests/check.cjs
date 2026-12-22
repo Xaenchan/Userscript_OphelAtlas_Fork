@@ -1,4 +1,4 @@
-// tests/check.cjs 1.3.12.3 | Offline regression checks for the distributed fork.
+// tests/check.cjs 1.3.12.5 | Offline regression checks for the distributed fork.
 // Node 18+. Use synthetic turns and a mock privileged API. Never contact an AI site.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -25,6 +25,49 @@ const rows = env.forkReadRows({user:7,ai:"5"});
 assert.equal(env.forkHeight({isUserQuery:true}, rows), 40);
 assert.equal(env.forkHeight({},rows), 24);
 assert.equal(env.forkHeight({},env.forkReadRows({ai:6})),104);
+assert.equal(rows.code,1);
+assert.equal(env.forkHeight({xaCode:true},env.forkReadRows({ai:5,code:2})),40);
+assert.equal(env.forkCountLines(""),0);
+assert.equal(env.forkCountLines("one\r\n\r\ntwo\r\n"),3);
+assert.equal(env.forkCountLines("one\ntwo"),2);
+assert.equal(env.forkCodeLabel("js",2,1),"js · 2 · 1 line");
+assert.equal(env.forkCodeLabel("js",2,9),"js · 2 · 9 lines");
+// Exercise the generated scroll lock with the same setter that a virtual list uses.
+function testManualScroll(hostname){
+    let now=1000;
+    class Element {
+        get scrollTop(){return this.top||0}
+        set scrollTop(value){this.top=value}
+        scrollTo(options){this.scrollTop=options.top}
+        scrollIntoView(){}
+    }
+    const handlers={},window={Element,HTMLElement:Element,scrollTo(){},
+        addEventListener:(type,fn)=>{handlers[type]=fn}};
+    const start=out.indexOf("e.__ophelScrollLockInitialized=true;");
+    const end=out.indexOf("const a=t.prototype.scrollTo;",start);
+    assert(start>0&&end>start);
+    const fragment=out.slice(start,end);
+    vm.runInNewContext(fragment,{e:window,window,location:{hostname},
+        document:{documentElement:{dataset:{}}},Date:{now:()=>now}});
+    window.__ophelScrollLockEnabled=true;
+    const el=new Element();
+    el.scrollHeight=1000;
+    el.clientHeight=100;
+    el.scrollTop=200;
+    assert.equal(el.scrollTop,hostname==="chatgpt.com"?200:0);
+    el.scrollTop=0;
+    el.scrollTop=900;
+    assert.equal(el.scrollTop,0);
+    handlers.wheel?.({isTrusted:true,type:"wheel"});
+    el.scrollTop=900;
+    assert.equal(el.scrollTop,hostname==="chatgpt.com"?900:0);
+    now+=700;
+    el.scrollTop=0;
+    el.scrollTop=900;
+    assert.equal(el.scrollTop,0);
+}
+testManualScroll("chatgpt.com");
+testManualScroll("aistudio.google.com");
 const url = "https://lh3.googleusercontent.com/res";
 for (const options of [{url,method:"POST"},{url,data:"x"},{url:"http://googleusercontent.com/"},
     {url:"https://googleusercontent.com.example.org/"},{url:"https://a@googleusercontent.com/"},
@@ -126,6 +169,7 @@ async function testStudio() {
     assert.equal(env.forkStudioApiQuery(adapter,{api:[]},"duplicate"),null);
     assert.equal(env.forkStudioApiCode(match)[0].sample,"sample();");
     assert.equal(env.forkStudioApiCode(match)[0].language,"js");
+    assert.equal(env.forkStudioApiCode(match)[0].count,1);
     const cache=env.forkStudioSession(root,adapter);
     cache.set("test",[]);
     assert(cache.has("test"));

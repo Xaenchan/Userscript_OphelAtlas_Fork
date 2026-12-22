@@ -2,9 +2,18 @@
 
 All snapshots are based on the original supplied Ophel Atlas 1.3.12 distribution. Only the full fork on main is actively maintained.
 
-## 1.3.12.3 — AI Studio navigation and compact controls (2026-12-20)
+## 1.3.12.5 — manual scrolling, deletion refresh and code line counts (2026-12-22)
 
 Recommended installation: [Ophel-Atlas.user.js](https://raw.githubusercontent.com/Xaenchan/Userscript_OphelAtlas_Fork/main/Ophel-Atlas.user.js).
+
+- Keep the initial ChatGPT history restore and release repeated corrections. Allow element scroll adjustments during manual scrolling.
+- Refresh the Studio outline after native removals and prune orphaned adapter rows.
+- Show language, index and line count by default. Choose 2–6 Code lines for a preview. Existing prompt and heading limits are preserved.
+- The userscript permissions and dependency list are unchanged. See [maintenance notes](README.md#scrolling-and-deletion-in-13125) for timing, tests and trade-offs.
+
+## 1.3.12.3 — AI Studio navigation and compact controls (2026-12-20)
+
+[Previous full fork](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/commit/ccd443fc1bf1dc63045f05cf2f33d111bab07cff)
 
 - Pin as an overlay; resize only the upper panel edge. Smaller transparent deletion controls, transient hover actions, clipped labels without ellipses.
 - Stable AI Studio turn-shell navigation, bounded in-memory outline retention and reuse of existing upstream adapter data; no new network grants or requests.

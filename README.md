@@ -2,7 +2,7 @@
 
 [Install current fork](https://raw.githubusercontent.com/Xaenchan/Userscript_OphelAtlas_Fork/main/Ophel-Atlas.user.js) · [Upstream project](https://github.com/urzeye/ophel) · [Version history](VERSIONS.md)
 
-**1.3.12.3 · 2026-12-20** is the maintained compact, permission-reduced build of urzeye’s Ophel Atlas for ScriptCat and r3dfox. This revision improves AI Studio navigation, supplemental rows and sidebar interaction. Changes are licensed under [GPL-3.0-only](LICENSE).
+**1.3.12.5 · 2026-12-22** is the maintained compact, permission-reduced build of urzeye’s Ophel Atlas for ScriptCat and r3dfox. This revision adjusts manual scrolling, refreshes the outline after deletions and adds code line counts. Changes are licensed under [GPL-3.0-only](LICENSE).
 
 ## Versions and repository layout
 
@@ -11,7 +11,8 @@
 | Upstream 1.3.12 | [upstream/1.3.12](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/upstream/1.3.12) | Original author's script, preserved exactly |
 | 1.3.12.1 security | [archive/1.3.12.1-security](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/archive/1.3.12.1-security) | Exact first security-modified script; historical comparison only |
 | 1.3.12.2 | [Prior full fork](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/commit/fb96caf797325661d56b5e453bd0e216c899a927) | Previous full fork, preserved in history |
-| **1.3.12.3** | [main](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/main) | **Current fork**, security, optimizations, UI, features and themes |
+| 1.3.12.3 | [Previous sidebar update](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/commit/ccd443fc1bf1dc63045f05cf2f33d111bab07cff) | Virtualized AI Studio navigation and supplemental rows |
+| **1.3.12.5** | [main](https://github.com/Xaenchan/Userscript_OphelAtlas_Fork/tree/main) | **Current fork**, security, optimizations, UI, features and themes |
 
 The two archived snapshots preserve their original 1.3.12 script metadata. The security snapshot is labeled 1.3.12.1 in the repository to identify its stage. An earlier main commit also used 1.3.12.1 for the full fork before this version numbering was clarified. Its contents and commit history are retained. The archived scripts should not be installed as maintained variants, in particular because they retain upstream update URLs.
 
@@ -20,7 +21,7 @@ See [VERSIONS.md](VERSIONS.md) for precise comparisons, provenance and release n
 ## Install and update
 
 1. Export important local data from your existing installation. Treat backups as private. Disable other Ophel copies before enabling this one to avoid duplicate observers, competing shortcuts and duplicate actions.
-2. Open the install link with ScriptCat enabled. Verify the name ends in **[Xaenchan]** and the version is **1.3.12.3**. The different name can give the fork separate userscript storage. Use Ophel's import controls for the data you need.
+2. Open the install link with ScriptCat enabled. Verify the name ends in **[Xaenchan]** and the version is **1.3.12.5**. The different name can give the fork separate userscript storage. Use Ophel's import controls for the data you need.
 3. Reload a supported chat. Use the line icon in the Outline toolbar to set the user and AI line counts. Open Customization to select a theme.
 4. Both update URLs point to the installable script on this repository's main branch. If you prefer to review every change, disable automatic updates for this script in your manager and compare commits before updating. There is no automatic upstream merge.
 
@@ -29,14 +30,22 @@ See [VERSIONS.md](VERSIONS.md) for precise comparisons, provenance and release n
 | Control | Behavior |
 | --- | --- |
 | Left edge of a prompt | A 10 px hit area toggles children. The colored bar gets longer when expanded. Leaf prompts have a short, inactive bar. Clicking text still navigates. The old prompt chevron and numbered bubble are gone. |
-| Line icon | User and AI each accept 1–6 lines, initially 2 and 1. This includes AI headings and code previews; file and thinking rows have their own compact 20 px slot. Each role uses a fixed slot height so scrolling stays predictable. Short entries can leave part of the slot empty. |
+| Line icon | User, AI and Code each accept 1–6 lines, initially 2, 1 and 1. File and thinking rows have their own compact 20 px slot. Each role uses a fixed slot height so scrolling stays predictable. Short entries can leave part of the slot empty. |
 | Favorites | A gold mark on the right identifies a favorite. The star appears on hover or keyboard focus when bookmarks are enabled. The ordinary copy and star actions overlay the row without permanently narrowing the text. |
-| Clipboard | A tinted, monospace code row shows the language when available, a per-response index and a short first-line sample. Shown regardless of heading depth while its parent is expanded. Click the row to navigate or the always-visible clipboard to resolve and copy the entire block, including whitespace. |
+| Clipboard | A tinted, monospace code row shows the language when available, a per-response index and the logical line count when available. Choose two or more Code lines for a first-line preview. Shown regardless of heading depth while its parent is expanded. Click the row to navigate or the always-visible clipboard to resolve and copy the entire block, including whitespace. |
 | Red × in AI Studio | Immediately invokes the uniquely identifiable native removal action; no additional fork confirmation. A control on an AI heading or code row refers to its **entire response**. An independent file or thinking control is limited to that item. Native confirmations can still follow. |
 | Attachments / thinking | Slim filename rows, or numbered file labels if the name is unavailable. Thinking rows are shown only with an identifiable independent native removal route. |
 | Footer | Top, anchor, bottom and expand/collapse all share a shorter strip. Folding is available in Outline and respects bookmark mode. The former toolbar slot controls line counts. |
 
 The header uses tighter spacing and smaller controls. Footer buttons are 24 px high with 13 px icons. Prompts use 12.5 px text, headings 12 px and code 11.5 px. Only the code clipboard reserves right-side space; the small transparent red × overlays the top-right corner. Text clips without an ellipsis. Copy/star actions vanish when the pointer leaves, except while directly keyboard-focused. Pinning overlays the site without page avoidance; the width resize handle is limited to the first 65 px of the panel so the outline rail remains clickable. Export retains its command and loses its discovery shimmer, the discovery flag write and hover bounce.
+
+### Scrolling and deletion in 1.3.12.5
+
+**ChatGPT.** Upstream can keep writing a saved scroll position for up to 15 seconds after restoring reading history. ChatGPT also adjusts the scroll offset when virtualized messages change height. Blocking those adjustments can cause a jump. Keep the initial restore and skip its repeated position correction on ChatGPT. For 650 ms after trusted wheel, touch movement, pointer-down or navigation key input, let element scrollTop, scroll and scrollTo writes through. Outside that window allow intermediate offsets on ChatGPT while continuing to guard large jumps to the end. This can allow some programmatic jumps to intermediate positions. This also lets a site-initiated movement through during that window. The existing scrollIntoView policy remains in place. The regression test exercises the setter and expiry on a mock element. On the original 1.3.12.3 build, a live ChatGPT test scroller stayed at 0 after a 200 px write and reached 200 with the lock bypassed. The new build still needs live validation.
+
+**AI Studio.** A native action click alone cannot establish that the site removed anything. Schedule checks after 55 and 420 ms, coalescing bursts. Watch the session for turn, attachment and activity removals so a delayed change can trigger another check. Disconnect on manager destruction or root replacement. Drop stale adapter rows whose turn is gone and only reconstruct API headings for unmounted model shells. A shell that merely sheds its contents still retains cached rows for navigation. On the 1.3.12.3 test chat, one thought deletion reduced the native turn count from 47 to 46. A native dialog, failed deletion or site that retains an empty shell can delay or prevent disappearance.
+
+**Code size.** Count newline characters plus a final unterminated line. A trailing newline adds no extra line. Cache the count per mounted block and invalidate on source mutations. The existing bounded Markdown pass counts lines inside closed fences for unloaded replies. Streaming counts can change on subsequent outline refreshes. The new Code preference defaults to one for existing installations and keeps the separate AI heading limit intact.
 
 ### Site-specific behavior and failure cases
 
@@ -97,7 +106,7 @@ In an instrumented synthetic test with 15 prompt/reply pairs per site, 20 unchan
 - [build.py](build.py) performs counted edits and section replacements against the original distribution. It checks the input digest first. Its four sections cover metadata, restricted integrations, outline and theme hooks, then lifecycle and performance. A missing anchor should stop the build.
 - [src/fork.js](src/fork.js) is inserted inside the upstream strict-mode closure. It uses the original React binding, translations, toast and icon components. Check those bindings after every upstream minifier change. The adapter compatibility version remains 1.3.12 because the registry requires three numeric components. About and ScriptCat display the four-part fork version.
 - [src/sidebar.css](src/sidebar.css) is appended to the panel stylesheet inside the shadow root. Keep it safe for insertion into a JavaScript template literal. Check selector specificity against the pinned stylesheet and user CSS. Keep row heights, indentation and action offsets in sync.
-- The only additional manager preference is `xaenchan.outlineRows.v1` with integer fields `user` and `ai`. Invalid fields fall back independently. Listeners detach on unmount. Upstream local backup may omit this separate preference.
+- The only additional manager preference is `xaenchan.outlineRows.v1` with integer fields `user`, `ai` and `code`. Invalid fields fall back independently. Listeners detach on unmount. Upstream local backup may omit this separate preference.
 - [tests/check.cjs](tests/check.cjs) uses Node's built-ins and synthetic elements. It checks the distribution, grants, request restrictions, row sizes, palettes, code order, whitespace, deletion safeguards, stable file identity after remount, ambiguous API query matching, bounded previews and route-cache reset.
 
 ### Reproduce this distribution
@@ -117,5 +126,5 @@ git diff --exit-code -- Ophel-Atlas.user.js
 1. Obtain the clean release and record it separately in history. Compare it with the previous clean release before touching the fork. Review license, grants, matches, remote scripts, integrity pins, resource names, site adapters, persisted settings and backup paths.
 2. Update the digest, release references, internal compatibility version and fork version together. Resolve splices by their surrounding behavior. Never bypass failed anchors or run the builder on an already patched script. Recheck the code tree, bookmark restore, search, keyboard navigation, disabled modules and asset validation.
 3. Rebuild, run checks, inspect the diff and compare the retained resources with the intended upstream release. The integration checks for this release also booted React and the upstream adapters against synthetic ChatGPT and Studio documents with mocked manager APIs. They exercised copying, independent limits, folding, host removal and a labeled Studio menu. These simulated checks are separate from the checked-in offline suite.
-4. In ScriptCat, test a narrow panel and several zoom levels, changing both line limits mid-scroll, favorite stars, a code-only answer, multiple blocks, language labels, streaming, route changes, an unknown menu and a canceled deletion. Test a real deletion only on a disposable turn. Verify export, light and dark selection, hidden/resumed tabs and an unrelated site. The initial release has no live r3dfox or signed-in site validation.
+4. In ScriptCat, test a narrow panel and several zoom levels, changing all three line limits mid-scroll, favorite stars, a code-only answer, multiple blocks, language labels, streaming, route changes, an unknown menu and a canceled deletion. Test a real deletion only on a disposable turn. Verify export, light and dark selection, hidden/resumed tabs and an unrelated site. The initial release has no live r3dfox or signed-in site validation.
 5. Commit the generated script, readable changes, tests and updated maintenance notes together. Keep the install path stable. Do not commit chat captures, credentials, private exports or local browser profiles.
