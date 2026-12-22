@@ -2,6 +2,14 @@
 
 All snapshots are based on the original supplied Ophel Atlas 1.3.12 distribution. Only the full fork on main is actively maintained.
 
+## 1.3.12.7 — response hierarchy and per-element downloads (2026-12-22)
+
+- Normalize conversation hierarchy independently of native HTML heading ranks; expose complete AI responses at L1, primary sections and code at L2, and nested sections at higher levels. Retain native ranks in document outlines and content extraction.
+- Add native-response parents with bounded resolution, complete-response copy/download and heading-bounded section actions.
+- Download Markdown by default, configurable plain text, or raw code with a recognized extension. Use safe native attachment downloads where available; no new permissions or arbitrary attachment fetching.
+- Differentiate prompts, response parents, files and code visually. Replace visible code index with a neutral language pill and muted line count; retain index in filenames.
+- See [README](README.md#response-hierarchy-downloads-and-visual-differentiation-in-13127) for architecture, behavior, supported fallbacks and verification limitations.
+
 ## 1.3.12.6 — outline reconciliation and scroll compatibility (2026-12-22)
 
 - Preserve upstream virtual entries and recover mounted headings. Distinguish mixed response/think hosts, actual deletion and temporary unmounting. Reconcile partial API replies.

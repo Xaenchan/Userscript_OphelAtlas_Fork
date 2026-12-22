@@ -1,4 +1,4 @@
-// tests/check.cjs 1.3.12.6 | Offline regression checks for the distributed fork.
+// tests/check.cjs 1.3.12.7 | Offline regression checks for the distributed fork.
 // Node 18+. Use synthetic turns and a mock privileged API. Never contact an AI site.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -46,6 +46,51 @@ assert.equal(env.forkCountLines("one\r\n\r\ntwo\r\n"),3);
 assert.equal(env.forkCountLines("one\ntwo"),2);
 assert.equal(env.forkCodeLabel("js",2,1),"js · 2 · 1 line");
 assert.equal(env.forkCodeLabel("js",2,9),"js · 2 · 9 lines");
+
+// Logical depth follows the actual hierarchy, not the numerical HTML rank.
+// A lone H4 belongs at L2; H6 nested beneath it at L3; a new H2 is L2.
+const depthRows=env.forkResponseDepths([
+    {level:4,text:"First"},{level:6,text:"Nested"},{level:7,xaCode:true},
+    {level:2,text:"Peer"},{level:5,text:"Nested peer"}
+]);
+assert.deepEqual(Array.from(depthRows,x=>x.xaDepth),[2,3,2,2,3]);
+assert.equal(depthRows[2].xaTreeDepth,4);
+assert.deepEqual(Array.from(depthRows,x=>x.level),[4,6,7,2,5]);
+assert.equal(env.forkLanguage("js"),"JavaScript");
+assert.equal(env.forkLanguage("md"),"Markdown");
+assert.equal(env.forkLanguage("__proto__"),"__proto__");
+assert.equal(env.forkCodeExtension("c++"),"cpp");
+assert.equal(env.forkCodeExtension("python"),"py");
+assert.equal(env.forkCodeExtension("__proto__"),"txt");
+assert.equal(env.forkFilename("CON"),"_CON");
+assert.equal(env.forkFilename("a/b:c?. "),"a b c");
+assert.equal(env.forkDownloadName({xaCode:true,text:"python · 2 · 3 lines"},"py"),"code-02-Python.py");
+assert.equal(env.forkPlainMarkdown("### Heading\n**bold**\n```js\n  a_b = \"**x**\";\n```"),"Heading\nbold\n  a_b = \"**x**\";");
+
+// Mounted and virtual headings of the same upstream ChatGPT message must
+// have one response parent, even if the virtual heading occurs first. A
+// plain-text mounted response also receives a row without inventing sections.
+{
+    const oldDocument=env.document;
+    env.document={querySelector:()=>null};
+    const makeEl=(pos,parent=null,id=null)=>({pos,parentElement:parent,id,isConnected:true,
+        getRootNode:()=>({}),getAttribute:key=>key==="data-message-id"?id:null,
+        closest:()=>null,compareDocumentPosition:b=>pos<b.pos?4:2});
+    const user=makeEl(1),answer=makeEl(2,null,"answer"),heading=makeEl(3,answer),plain=makeEl(4,null,"plain");
+    const api={sessionId:"session",assistantByMessageId:new Map([["answer",{}]])};
+    const adapter={getSessionId:()=>"session",apiOutlineData:api,resolveApiMessageId:el=>el===answer?"answer":null,
+        getAssistantResponseElementsForCodeSearch:()=>[answer,plain]};
+    const rows=[{id:"prompt",isUserQuery:true,level:0,text:"Prompt",element:user},
+        {id:"answer::h4-Virtual::0",text:"Virtual",level:4,element:null},
+        {id:"answer::h6-Mounted::0",text:"Mounted",level:6,element:heading}];
+    const grouped=env.forkGroupResponses(rows,adapter);
+    assert.deepEqual(Array.from(grouped,x=>x.id),["prompt","xa-response:answer","answer::h4-Virtual::0","answer::h6-Mounted::0","xa-response:plain"]);
+    assert.equal(grouped[2].xaDepth,2);
+    assert.equal(grouped[3].xaDepth,3);
+    env.document=oldDocument;
+}
+
+
 // Exercise the generated scroll lock with the same setter that a virtual list uses.
 function testManualScroll(hostname){
     let now=1000;

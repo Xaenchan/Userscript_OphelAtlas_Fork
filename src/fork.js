@@ -1,4 +1,4 @@
-// Ophel Atlas fork 1.3.12.6 | injected inside the upstream strict-mode closure.
+// Ophel Atlas fork 1.3.12.7 | injected inside the upstream strict-mode closure.
 // Keep site data in the existing adapter. Only mounted DOM nodes can supply live
 // code or destructive actions. Never cache conversation text in GM storage here.
 const forkRowsKey = "xaenchan.outlineRows.v1";
@@ -35,7 +35,7 @@ function ForkLinePicker({rows, change}) {
                 value:rows[key], "aria-label":name + " lines per entry",
                 onChange:event => change(key, event.target.value)
             }, ...[1,2,3,4,5,6].map(n => el("option", {key:n,value:n}, n))));
-        }));
+        }),el(ForkDownloadFormat,{key:"format"}));
 }
 function ForkLinesButton({open, toggle}) {
     return r.createElement("button", {type:"button",className:"outline-toolbar-btn xa-lines-btn",
@@ -65,7 +65,7 @@ function ForkExpand({manager}) {
 function forkSource(block) {
     if (!block?.isConnected) return null;
     const raw = (block.closest("[data-chatgpt-copy-code]")||block.querySelector?.("[data-chatgpt-copy-code]"))?.getAttribute?.("data-chatgpt-copy-code");
-    return raw || (block.querySelector("pre code") || block.querySelector("pre"))?.textContent || null;
+    return raw || (block.matches?.("pre")?(block.querySelector("code")||block):block.querySelector("pre code")||block.querySelector("pre"))?.textContent || null;
 }
 // Count only mounted code on outline refresh. A per-block observer retained
 // by the old count cache could outlive a virtualized turn; avoid that lifetime
@@ -376,7 +376,7 @@ function forkStudioOutline(items,adapter,showUserQueries,maxLevel) {
         const attachments=api?.data.attachmentsByQueryIndex?.get(api.index);
         const attachmentCount=(attachments?.files?.length||0)+(attachments?.images?.length||0);
         const confirmedFileShells=attachmentCount>0&&attachmentCount===nonTextUsers.length;
-        const observedHeadings=[],observedCode=[];
+        const observedHeadings=[],observedCode=[],responseRows=[];
         const models=group.turns.filter(t=>!forkStudioUser(t)&&!forkStudioThinking(t));
         for(const turn of group.turns) {
             const mounted=forkStudioMounted(turn), prior=cache.get(turn.id)||[];
@@ -439,7 +439,8 @@ function forkStudioOutline(items,adapter,showUserQueries,maxLevel) {
             }
             observedHeadings.push(...rows.filter(x=>x.xaKind==="heading"));
             observedCode.push(...rows.filter(x=>x.xaCode));
-            out.push(...rows.filter(x=>forkStudioSpecial(x)||x.level<=maxLevel));
+            responseRows.push(...rows.filter(x=>!x.xaFile&&!x.xaThinking));
+            out.push(...rows.filter(x=>x.xaFile||x.xaThinking));
         }
         // Reconcile fallback entries by occurrence. The upstream adapter only
         // emits its API headings when no heading from that reply is mounted;
@@ -450,8 +451,8 @@ function forkStudioOutline(items,adapter,showUserQueries,maxLevel) {
             if(Array.isArray(data))headings=data.map((h,index)=>({id:"aistudio-api:q"+api.index+":h"+index,
                 level:h.level,text:h.text.slice(0,200),isTruncated:h.text.length>200,element:null,wordCount:h.wordCount}));
             const key=x=>x.level+":"+x.text.replace(/\s+/g," ").trim().slice(0,200);
-            for(const item of forkStudioMissing(headings,observedHeadings,key))if(item.level<=maxLevel)
-                out.push({...item,xaStudioTurn:models.length===1?models[0].id:undefined,
+            for(const item of forkStudioMissing(headings,observedHeadings,key))
+                responseRows.push({...item,xaStudioTurn:models.length===1?models[0].id:undefined,
                     xaStudioGroup:group.id,xaKind:"heading",xaOrdinal:-1});
             if(api){
                 const codes=forkStudioApiCode(api).map(({sample,language,count},index)=>({
@@ -459,12 +460,29 @@ function forkStudioOutline(items,adapter,showUserQueries,maxLevel) {
                     level:1,element:null,xaCode:true,xaStudioTurn:models.length===1?models[0].id:undefined,
                     xaStudioGroup:group.id,xaKind:"code",xaOrdinal:index,xaSample:sample,xaApi:true
                 }));
-                out.push(...forkStudioMissing(codes,observedCode,x=>x.xaSample));
+                responseRows.push(...forkStudioMissing(codes,observedCode,x=>x.xaSample));
             }
         }
         // For unfamiliar shell layouts, keep the adapter's virtual rows if it
         // cannot be inferred whether a model shell is present.
-        if(!models.length&&!forkStudioCache.invalidApi.has(group.id))out.push(...group.api.filter(x=>x.level<=maxLevel));
+        if(!models.length&&!forkStudioCache.invalidApi.has(group.id))responseRows.push(...group.api);
+        // An exchange can include several physical native turns (thinking,
+        // text chunks, files); one response row represents the model content
+        // in that exchange, never a thought-only or user turn.
+        if(models.length){
+            const first=models[0], single=models.length===1;
+            const element=forkStudioResponseRoot(first);
+            const prior=cache.get(first.id)||[];
+            const canRemove=single&&(forkTurnMenu(first)||(!element&&prior.some(x=>x.xaTurn)));
+            out.push({id:"xa-response:studio:"+first.id,level:1,xaDepth:1,text:"AI response",
+                xaResponse:true,element,xaStudioTurn:first.id,xaStudioGroup:group.id,xaKind:"response",
+                xaDownloadTitle:responseRows.find(x=>x.xaKind==="heading")?.text||queryRow?.text,
+                xaTurn:canRemove?first.id:undefined});
+            // Only the parent may remove a complete single native response.
+            // For a multi-turn exchange retain exact individual shell actions.
+            if(single)for(const row of responseRows)delete row.xaTurn;
+        }
+        out.push(...forkResponseDepths(responseRows).map(row=>({...row,xaSection:!forkStudioSpecial(row)})));
         out.push(...(after.get(group)||[]));
     }
     let retainedRows=0;
@@ -481,6 +499,7 @@ function forkStudioOutline(items,adapter,showUserQueries,maxLevel) {
 // that turn, then let the existing outline navigation align the actual target.
 function forkStudioTarget(turn,node) {
     if(!turn||!forkStudioMounted(turn)) return null;
+    if(node.xaKind==="response")return forkStudioResponseRoot(turn);
     if(node.xaKind==="prompt") return turn.querySelector(".user-prompt-container")||null;
     if(node.xaKind==="file") {
         const element=forkStudioFiles(turn)[node.xaOrdinal];
@@ -581,7 +600,7 @@ function forkChatGPTMounted(items,adapter,maxLevel,showUserQueries) {
     const headingOccurrences=new Map();
     for(const el of root.querySelectorAll("h1,h2,h3,h4,h5,h6")){
         const level=Number(el.tagName.slice(1));
-        if(level>maxLevel||!el.closest(forkChatAnswer)||el.closest(forkChatUser)||
+        if(!el.closest(forkChatAnswer)||el.closest(forkChatUser)||
             el.matches("[data-conversation-role],.sr-only")||el.closest("[hidden],[aria-hidden=true],[inert],pre,code,[contenteditable=true]")||
             adapter.shouldSkipOutlineHeading?.(el))continue;
         const text=el.textContent?.trim();
@@ -630,7 +649,7 @@ function forkChatGPTFiles(items,adapter) {
     return result;
 }
 // ChatGPT uses mounted block wrappers. AI Studio has a separate shell-aware path.
-function forkOutline(items, adapter, showUserQueries=true, maxLevel=6) {
+function forkSupplementalOutline(items, adapter, showUserQueries=true, maxLevel=6) {
     if(location.hostname==="aistudio.google.com") return forkStudioOutline(items,adapter,showUserQueries,maxLevel);
     if(location.hostname!=="chatgpt.com") return items;
     items=forkChatGPTMounted(items,adapter,maxLevel,showUserQueries);
@@ -669,6 +688,430 @@ function forkOutline(items, adapter, showUserQueries=true, maxLevel=6) {
     while(cursor<items.length) result.push(items[cursor++]);
     return forkChatGPTFiles(result,adapter);
 }
+// Semantic outline depth is independent of the native heading rank. Keep the
+// latter in .level for adapter navigation, bookmarks and Markdown export.
+// L0 prompt; L1 whole responses, files and thoughts; L2 sections and code;
+// deeper levels reflect actual nesting within that response.
+function forkDepth(node){return node.xaDepth??node.level;}
+function forkLevelTooltip(level,count){
+    const labels=["Prompts","Responses, files and thinking","Main sections and code","Nested sections","Nested sections","Nested sections","Deepest sections"];
+    return "L"+level+" · "+labels[level]+" · "+count+(count===1?" entry":" entries");
+}
+function forkResponseDepths(rows){
+    const stack=[];
+    return rows.map(row=>{
+        if(row.xaCode)return {...row,xaDepth:2,xaTreeDepth:Math.min(7,2+stack.length)};
+        if(row.xaFile||row.xaThinking)return {...row,xaDepth:1};
+        if(row.isUserQuery){stack.length=0;return row;}
+        const rank=Math.min(6,Math.max(1,row.level||1));
+        while(stack.length&&stack[stack.length-1]>=rank)stack.pop();
+        stack.push(rank);
+        return {...row,xaDepth:Math.min(6,1+stack.length)};
+    });
+}
+function forkStudioResponseRoot(turn){
+    if(!turn||!forkStudioMounted(turn)||forkStudioUser(turn)||forkStudioThinking(turn))return null;
+    return turn.querySelector(".model-prompt-container")||turn.querySelector(".turn-content")||
+        turn.querySelector(".chat-turn-container.model")||null;
+}
+function forkComposedParent(el){return el.parentElement||el.getRootNode?.().host||null;}
+function forkOutermost(elements){
+    const set=new Set(elements);
+    return [...set].filter(el=>{for(let p=forkComposedParent(el);p;p=forkComposedParent(p))if(set.has(p))return false;return true;});
+}
+function forkResponseRoots(adapter){
+    let roots=[];
+    try{roots=Array.from(adapter.getAssistantResponseElementsForCodeSearch?.()||[]);}catch{}
+    if(location.hostname==="chatgpt.com"){
+        const main=document.querySelector?.("main");
+        if(main)roots.push(...main.querySelectorAll(forkChatAnswer));
+    }
+    const clean=roots.filter(el=>el?.isConnected&&!el.closest?.(forkChatUser+",[hidden],[inert],[aria-hidden=true],.gh-user-query-markdown,.gh-markdown-preview,[contenteditable=true]"));
+    return forkOutermost(clean);
+}
+const forkResponseElementIds=new WeakMap();let forkResponseSerial=0;
+function forkResponseKey(owner){
+    const stable=owner.getAttribute?.("data-turn-key")||owner.getAttribute?.("data-message-id")||
+        owner.getAttribute?.("data-testid")?.match(/^conversation-turn-.+/)?.[0]||owner.id;
+    if(stable)return stable;
+    if(!forkResponseElementIds.has(owner))forkResponseElementIds.set(owner,++forkResponseSerial);
+    return "mounted-"+forkResponseElementIds.get(owner);
+}
+// Use the same response/export selectors as the site adapter. Group fragments
+// only when a native conversation turn proves they belong together. Never
+// synthesize a complete response from arbitrary headings or adjacent rows.
+function forkGroupResponses(items,adapter){
+    const roots=forkResponseRoots(adapter);
+    const turnSelector=adapter.getExportConfig?.()?.turnSelector;
+    const owners=new Map(), byPart=new Map(), byMessage=new Map(), byItem=new Map();
+    const api=location.hostname==="chatgpt.com"&&adapter.apiOutlineData?.sessionId===adapter.getSessionId?.()?adapter.apiOutlineData:null;
+    const apiMessage=part=>api?.assistantByMessageId&&adapter.resolveApiMessageId?.(part,"assistant",api);
+    const idFromRow=item=>{
+        const id=typeof item.id==="string"?item.id.split("::",1)[0]:null;
+        return id&&api?.assistantByMessageId?.has(id)?id:null;
+    };
+    for(const part of roots){
+        let owner=part;
+        try{owner=(location.hostname==="chatgpt.com"&&part.closest("[data-turn-key],article[data-turn=assistant],[data-testid^=conversation-turn]"))||
+            (turnSelector&&part.closest(turnSelector))||part;}catch{}
+        let group=owners.get(owner);
+        if(!group)owners.set(owner,group={owner,parts:[],rows:[],first:-1,messageIds:new Set()});
+        group.parts.push(part);byPart.set(part,group);
+        const message=apiMessage(part);
+        if(message){group.messageIds.add(message);byMessage.set(message,group);}
+    }
+    const mountedGroup=new Map();
+    for(const item of items){
+        if(item.isUserQuery||item.xaThinking||item.xaFile||!item.element?.isConnected)continue;
+        for(let el=item.element;el;el=forkComposedParent(el)){
+            const group=byPart.get(el);if(!group)continue;
+            mountedGroup.set(item,group);
+            const message=idFromRow(item);
+            if(message){group.messageIds.add(message);byMessage.set(message,group);}
+            break;
+        }
+    }
+    for(let i=0;i<items.length;i++){
+        const item=items[i];if(item.isUserQuery||item.xaThinking||item.xaFile)continue;
+        let group=mountedGroup.get(item)||null;
+        const message=idFromRow(item);
+        if(!group&&message){
+            group=byMessage.get(message);
+            // Virtual ChatGPT headings already carry an exact API message id.
+            // Retain a parent for such replies with an existing navigation
+            // anchor; no guessed parent for an unknown/unvisited plain reply.
+            if(!group){group={owner:null,parts:[],rows:[],first:-1,messageIds:new Set([message])};byMessage.set(message,group);}
+        }
+        if(group){
+            if(message){group.messageIds.add(message);byMessage.set(message,group);}
+            if(group.first<0)group.first=i;
+            group.rows.push(item);byItem.set(item,group);
+        }
+    }
+    const groups=[...new Set([...owners.values(),...byMessage.values()])];
+    // Merge known mounted content in DOM order while keeping virtual anchor
+    // order from the adapter. One pass over connected anchors and groups.
+    const reverse=adapter.isExportReversed?.()?-1:1;
+    const compare=(a,b)=>a===b?0:(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1)*reverse;
+    const anchors=items.flatMap((item,index)=>item.element?.isConnected?[{element:item.element,index}]:[]);
+    const noRows=groups.filter(g=>g.first<0&&g.parts.length).sort((a,b)=>compare(a.parts[0],b.parts[0]));
+    let cursor=0;
+    for(const group of noRows){
+        while(cursor<anchors.length&&compare(anchors[cursor].element,group.parts[0])<=0)cursor++;
+        group.first=anchors[cursor]?.index??items.length;
+    }
+    const addBefore=new Map();
+    for(const group of groups){
+        if(group.first<0)continue;
+        const {owner,parts,rows,messageIds}=group;
+        const message=messageIds.size===1?[...messageIds][0]:null;
+        const key=message||((parts.length===1&&parts[0].getAttribute?.("data-message-id"))||forkResponseKey(owner||parts[0]));
+        const anchor=rows.find(row=>idFromRow(row)&&!row.xaCode);
+        const row={id:"xa-response:"+key,text:"AI response",level:1,xaDepth:1,xaResponse:true,
+            element:parts[0]||null,xaParts:parts,xaAnchor:anchor,xaResponseMessage:message,
+            xaDownloadTitle:rows.find(x=>!forkStudioSpecial(x))?.text||undefined};
+        const entry=[row,...forkResponseDepths(rows).map(child=>({...child,xaSection:!forkStudioSpecial(child)}))];
+        const bucket=addBefore.get(group.first)||[];
+        bucket.push(...entry);addBefore.set(group.first,bucket);
+    }
+    const result=[];
+    // Unclassified headings remain available, with relative rank inferred
+    // only within contiguous unclassified sections; no invented response.
+    let unknown=[];
+    const flush=()=>{if(unknown.length){result.push(...forkResponseDepths(unknown).map(row=>({...row,xaDepth:Math.max(1,row.xaDepth-1)})));unknown=[];}};
+    for(let i=0;i<=items.length;i++){
+        if(addBefore.has(i)){flush();result.push(...addBefore.get(i));}
+        const row=items[i];
+        if(!row||byItem.has(row))continue;
+        if(row.isUserQuery||forkStudioSpecial(row)){flush();result.push(row.isUserQuery?row:{...row,xaDepth:row.xaCode?2:1});}
+        else unknown.push(row);
+    }
+    flush();
+    return result;
+}
+function forkOutline(items,adapter,showUserQueries=true,maxLevel=6){
+    const supplemented=forkSupplementalOutline(items,adapter,showUserQueries,6);
+    if(location.hostname==="aistudio.google.com")return supplemented;
+    return forkGroupResponses(supplemented,adapter);
+}
+
+// Download/copy content on demand. No conversation-wide export/fetch, no
+// privileged downloads, no persistent content cache. Resolve exact live
+// targets before acting; a missing/ambiguous section must not export a
+// neighboring reply or its truncated sidebar label.
+const forkFormatKey="xaenchan.outlineDownloadFormat.v1";
+function forkReadFormat(){try{return GM_getValue(forkFormatKey,"markdown")==="text"?"text":"markdown";}catch{return "markdown";}}
+function ForkDownloadFormat(){
+    const [format,setFormat]=r.useState(forkReadFormat);
+    return r.createElement("label",{className:"xa-format"},"Download text",r.createElement("select",{
+        "aria-label":"Outline download text format",value:format,onChange:event=>{
+            const value=event.target.value==="text"?"text":"markdown";
+            try{GM_setValue(forkFormatKey,value);setFormat(value);}catch{Fd("Could not save download format");}
+        }},r.createElement("option",{value:"markdown"},"Markdown"),r.createElement("option",{value:"text"},"Plain text")));
+}
+const forkLangAliases={js:"JavaScript",javascript:"JavaScript",ts:"TypeScript",typescript:"TypeScript",py:"Python",python:"Python",
+    md:"Markdown",markdown:"Markdown",cpp:"C++","c++":"C++",csharp:"C#","c#":"C#",cs:"C#",sh:"Shell",bash:"Bash",
+    powershell:"PowerShell",ps1:"PowerShell",txt:"Text",plaintext:"Text",text:"Text",html:"HTML",css:"CSS",json:"JSON",
+    yaml:"YAML",yml:"YAML",xml:"XML",sql:"SQL",go:"Go",rust:"Rust",rs:"Rust",java:"Java",c:"C",rb:"Ruby",ruby:"Ruby",
+    ahk:"AutoHotkey",autohotkey:"AutoHotkey",bat:"Batch",cmd:"Batch",code:"Code"};
+function forkLanguage(language){const key=String(language||"Code").trim().toLowerCase();return Object.prototype.hasOwnProperty.call(forkLangAliases,key)?forkLangAliases[key]:key.slice(0,20)||"Code";}
+const forkExtensions={javascript:"js",js:"js",jsx:"jsx",typescript:"ts",ts:"ts",tsx:"tsx",python:"py",py:"py",markdown:"md",md:"md",
+    cpp:"cpp","c++":"cpp",c:"c",csharp:"cs","c#":"cs",cs:"cs",java:"java",kotlin:"kt",swift:"swift",go:"go",rust:"rs",rs:"rs",
+    bash:"sh",sh:"sh",shell:"sh",zsh:"zsh",fish:"fish",powershell:"ps1",ps1:"ps1",bat:"bat",batch:"bat",cmd:"cmd",
+    autohotkey:"ahk",ahk:"ahk",ruby:"rb",rb:"rb",php:"php",perl:"pl",lua:"lua",r:"r",dart:"dart",scala:"scala",
+    html:"html",css:"css",scss:"scss",sass:"sass",less:"less",json:"json",jsonc:"jsonc",yaml:"yaml",yml:"yaml",xml:"xml",
+    toml:"toml",ini:"ini",sql:"sql",csv:"csv",tsv:"tsv",dockerfile:"dockerfile",makefile:"mk",diff:"diff",patch:"patch",
+    nginx:"conf",conf:"conf",tex:"tex",latex:"tex",svg:"svg",mermaid:"mmd",asm:"asm",wasm:"wat",protobuf:"proto"};
+function forkCodeExtension(language){return Object.prototype.hasOwnProperty.call(forkExtensions,String(language||"").toLowerCase())?
+    forkExtensions[String(language).toLowerCase()]:"txt";}
+function forkCodeMeta(node){
+    // Existing labels are kept for search/bookmark identity. Parse the stable
+    // generated label rather than storing another set of per-row metadata.
+    const match=String(node.text||"").match(/^(.+?) · (\d+)(?: · (\d+) lines?)?$/);
+    return {language:match?.[1]||"Code",index:Number(match?.[2])||1,count:match?.[3]===undefined?null:Number(match[3])};
+}
+function ForkCodeTitle({node}){
+    const {language,count}=forkCodeMeta(node),label=forkLanguage(language);
+    return r.createElement("span",{className:"xa-code-title"},
+        r.createElement("span",{className:"xa-code-language",title:label},label),
+        r.createElement("span",{className:"xa-code-lines"},count===null?"":count+(count===1?" line":" lines")));
+}
+function forkFilename(value,fallback="element"){
+    let name=String(value||"").normalize("NFC").replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g," ").replace(/\s+/g," ").trim().replace(/[. ]+$/g,"").slice(0,90).replace(/[. ]+$/g,"");
+    if(!name)name=fallback;
+    if(/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name="_"+name;
+    return name;
+}
+function forkDownloadName(node,ext){
+    if(node.xaCode){const meta=forkCodeMeta(node);return "code-"+String(meta.index).padStart(2,"0")+"-"+forkFilename(forkLanguage(meta.language),"code")+"."+ext;}
+    const kind=node.xaResponse?"response":node.isUserQuery?"prompt":node.xaThinking?"thinking":"section";
+    const title=node.xaResponse?node.xaDownloadTitle||node.text:node.text;
+    return kind+"-"+forkFilename(title,kind)+"."+ext;
+}
+function forkPlainMarkdown(markdown){
+    // Keep source lines inside fences verbatim, not a global regex that strips
+    // punctuation from code. The text format is a readable, lossy projection.
+    let marker=null;
+    return String(markdown).split(/\r?\n/).flatMap(line=>{
+        const fence=line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+        if(marker){if(fence&&fence[1][0]===marker[0]&&fence[1].length>=marker.length&&!fence[2].trim()){marker=null;return [];}return [line];}
+        if(fence){marker=fence[1];return [];}
+        return [line.replace(/^ {0,3}#{1,6}\s+/,"").replace(/^\s*> ?/,"")
+            .replace(/!?\[([^\]]*)\]\(([^)]+)\)/g,(_,label,url)=>label===url?label:label+" ("+url+")")
+            .replace(/\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~/g,(_,a,b,c)=>a||b||c).replace(/`([^`]+)`/g,"$1")];
+    }).join("\n");
+}
+function forkCleanContent(element,adapter){
+    const clone=element.cloneNode(true);
+    const selector=["button","[role=button]","[hidden]","[inert]","[aria-hidden=true]","ms-chat-turn-options",
+        "ms-thought-chunk","ms-agent-activity-steps",".gh-root",".gh-inline-bookmark",".gh-assistant-mermaid"];
+    const exclusions=adapter?.getExportConfig?.()?.excludeSelectors;
+    for(const entry of Array.isArray(exclusions)?exclusions:typeof exclusions==="string"?[exclusions]:[])if(typeof entry==="string")selector.push(entry);
+    for(const rule of selector)try{for(const child of clone.querySelectorAll(rule))child.remove();}catch{}
+    // ChatGPT's copy attribute carries exact source, even when its code editor
+    // is virtualized. Convert those wrappers to plain pre/code in the clone.
+    const blockSelector="[data-chatgpt-copy-code],ms-code-block,[data-code-block=true],[data-markdown-copy=code-block]";
+    const rawNodes=[...(clone.matches?.(blockSelector)?[clone]:[]),...clone.querySelectorAll(blockSelector)];
+    for(const raw of forkOutermost(rawNodes)){
+        const content=raw.querySelector("pre code,pre");
+        const source=raw.getAttribute("data-chatgpt-copy-code")??content?.textContent;
+        if(source==null)continue;
+        const pre=document.createElement("pre"), code=document.createElement("code");
+        const lang=raw.getAttribute("data-language")||raw.getAttribute("data-test-language")||
+            raw.querySelector("[data-language]")?.getAttribute("data-language")||
+            raw.querySelector("code")?.className?.match(/language-([\w#+.-]+)/)?.[1]||"";
+        if(lang&&/^[\w#+.-]+$/.test(lang))code.className="language-"+lang;
+        code.textContent=source;pre.append(code);
+        if(raw===clone){clone.replaceChildren(pre);}else raw.replaceWith(pre);
+    }
+    return clone;
+}
+function forkMarkdownOf(element,adapter){
+    return Fu(forkCleanContent(element,adapter)).trim();
+}
+function forkSectionMarkdown(element,root,adapter){
+    // Section boundary is the next heading of equal/higher rank in the same
+    // response, not the next React row or the next unrelated user's prompt.
+    if(!root?.contains(element)||!/^H[1-6]$/.test(element.tagName))return null;
+    const rank=Number(element.tagName.slice(1)),headings=root.querySelectorAll("h1,h2,h3,h4,h5,h6");
+    let end=null,seen=false;
+    for(const heading of headings){
+        if(heading===element){seen=true;continue;}
+        if(seen&&Number(heading.tagName.slice(1))<=rank&&!heading.closest("pre,code,"+forkStudioThoughtSelector)&&
+            !adapter?.shouldSkipOutlineHeading?.(heading)){end=heading;break;}
+    }
+    const range=document.createRange(),wrapper=document.createElement("div");
+    range.setStartBefore(element);
+    if(end)range.setEndBefore(end);else range.setEnd(root,root.childNodes.length);
+    wrapper.append(range.cloneContents());
+    return forkMarkdownOf(wrapper,adapter);
+}
+function forkStudioResponseParts(node,adapter){
+    const root=document.querySelector("ms-chat-session");
+    if(!root)return null;
+    const {groups,byId}=forkStudioShells(root);
+    const group=byId.get(node.xaStudioTurn)?.group||Array.from(groups.values()).find(g=>g.id===node.xaStudioGroup);
+    if(!group)return null;
+    const models=group.turns.filter(t=>!forkStudioUser(t)&&!forkStudioThinking(t));
+    if(!models.length)return null;
+    const parts=models.map(forkStudioResponseRoot);
+    if(parts.every(Boolean))return {parts};
+    // Already-fetched Studio metadata is suitable only when it is a unique
+    // match for the actual exchange and no native model deletion invalidated it.
+    if(forkStudioCache.invalidApi.has(group.id))return null;
+    const prompt=group.turns.find(forkStudioTextTurn)||group.turns.find(forkStudioUser);
+    const query=prompt&&(forkStudioCache.rows.get(prompt.id)?.find(x=>x.isUserQuery)?.text||
+        adapter.extractUserQueryText?.(prompt.querySelector(".user-prompt-container")||prompt));
+    const api=forkStudioApiQuery(adapter,group,query);
+    const markdown=api?.data.replyMarkdownByQueryIndex?.get(api.index);
+    return typeof markdown==="string"&&markdown.trim()&&!adapter.isGenerating?.()?{markdown}:null;
+}
+async function forkStudioResponseMarkdown(node,adapter){
+    const ready=forkStudioResponseParts(node,adapter);
+    if(ready)return ready.markdown||ready.parts.map(el=>forkMarkdownOf(el,adapter)).filter(Boolean).join("\n\n");
+    const root=document.querySelector("ms-chat-session");
+    if(!root)return null;
+    const group=forkStudioShells(root).byId.get(node.xaStudioTurn)?.group;
+    if(!group)return null;
+    const models=group.turns.filter(t=>!forkStudioUser(t)&&!forkStudioThinking(t));
+    if(!models.length||models.length>4)return null;
+    const ids=models.map(t=>t.id),path=location.pathname,session=adapter.getSessionId?.(),chunks=[];
+    for(const id of ids){
+        const el=forkStudioResponseRoot(document.getElementById(id))||
+            await forkStudioResolve({...node,xaStudioTurn:id});
+        if(!el?.isConnected||el.closest("ms-chat-turn")?.id!==id||location.pathname!==path||adapter.getSessionId?.()!==session)return null;
+        const text=forkMarkdownOf(el,adapter);
+        if(!text)return null;
+        chunks.push(text);
+    }
+    const current=forkStudioShells(root).byId.get(node.xaStudioTurn)?.group;
+    const finalIds=current?.turns.filter(t=>!forkStudioUser(t)&&!forkStudioThinking(t)).map(t=>t.id);
+    // Don't report a complete reply if the branch/turn composition changed
+    // while content was being mounted.
+    return finalIds?.length===ids.length&&ids.every((id,i)=>id===finalIds[i])?chunks.join("\n\n"):null;
+}
+function forkResponseRootFor(element,adapter){
+    if(location.hostname==="aistudio.google.com")return forkStudioResponseRoot(element.closest("ms-chat-turn"));
+    // Reuse the same boundaries as hierarchy construction, at action time.
+    return forkResponseRoots(adapter).find(root=>root===element||root.contains(element))||null;
+}
+async function forkResolveActionElement(node,adapter){
+    if(node.xaStudioTurn||node.xaStudioGroup){
+        if(node.element?.isConnected&&forkStudioTarget(node.element.closest("ms-chat-turn"),node)===node.element)return node.element;
+        return forkStudioResolve(node);
+    }
+    if(node.element?.isConnected)return node.element;
+    if(node.xaCode||node.xaFile)return null;
+    if(node.xaAnchor){
+        const heading=await adapter.resolveOutlineTarget?.(node.xaAnchor);
+        return heading&&forkResponseRootFor(heading,adapter);
+    }
+    if(!node.xaResponse&&!node.isGhost&&adapter.supportsAsyncOutlineNavigation?.())return adapter.resolveOutlineTarget?.(node);
+    return null;
+}
+async function forkExtractElement(node,adapter){
+    if(node.isGhost)return null;
+    if(node.xaResponse){
+        if(node.xaStudioGroup){
+            return forkStudioResponseMarkdown(node,adapter);
+        }
+        let parts=node.xaParts;
+        if(!parts?.length||parts.some(el=>!el.isConnected)){
+            const target=await forkResolveActionElement(node,adapter);
+            if(!target)return null;
+            const roots=forkResponseRoots(adapter);
+            const exportTurn=adapter.getExportConfig?.()?.turnSelector;
+            const owner=location.hostname==="chatgpt.com"&&target.closest("[data-turn-key],article[data-turn=assistant],[data-testid^=conversation-turn]")||
+                exportTurn&&target.closest(exportTurn)||target;
+            parts=roots.filter(part=>part===target||owner.contains(part));
+            if(!parts.length||node.xaParts?.length>parts.length)return null;
+        }
+        return parts.map(el=>forkMarkdownOf(el,adapter)).filter(Boolean).join("\n\n");
+    }
+    const element=await forkResolveActionElement(node,adapter);
+    if(!element)return null;
+    if(node.xaCode)return forkSource(element);
+    if(node.isUserQuery)return adapter.extractUserQueryExportContent?.(element)||forkMarkdownOf(element,adapter);
+    if(node.xaThinking)return Fu(element).trim();
+    if(/^H[1-6]$/.test(element.tagName)){
+        const root=forkResponseRootFor(element,adapter);
+        if(root)return forkSectionMarkdown(element,root,adapter);
+        // Document outline and unfamiliar adapter: the heading itself is the
+        // only proven boundary. Never guess a conversation-wide section.
+        return node.xaSection?null:forkMarkdownOf(element,adapter);
+    }
+    return forkMarkdownOf(element,adapter);
+}
+async function forkWriteClipboard(source){
+    try{await navigator.clipboard.writeText(source);}
+    catch{
+        const input=document.createElement("textarea"),active=document.activeElement;
+        try{input.value=source;input.style.cssText="position:fixed;left:-10000px;top:0";document.body.append(input);input.select();
+            if(!document.execCommand("copy"))throw Error("Copy failed");}
+        finally{input.remove();active?.focus?.({preventScroll:true});}
+    }
+}
+function forkSaveBlob(content,name,type){
+    const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");
+    try{a.href=url;a.download=name;document.body.append(a);a.click();}
+    finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+}
+// Never invent a link or auto-fetch a guessed attachment URL. Prefer an
+// explicitly labeled native download control; permit local rendered image
+// data or a same-origin download link. Cross-origin files stay site-native.
+function forkNativeAttachment(element,name){
+    const buttons=[...element.querySelectorAll("button[aria-label],button[title],a[download]")].filter(el=>!el.disabled&&
+        !el.closest("[hidden],[inert]")&&(el.matches("a[download]")||/^download(?:\b|$)|^herunterladen(?:\b|$)/i.test(el.getAttribute("aria-label")||el.title||"")));
+    if(buttons.length>1)return false;
+    if(buttons.length===1&&buttons[0].matches("button")){buttons[0].click();return true;}
+    const a=buttons.length===1&&buttons[0].matches("a")?buttons[0]:null;
+    const img=element.matches("img")?element:element.querySelector("img");
+    const source=a?.href||img?.currentSrc||img?.src;
+    if(!source)return false;
+    let url;try{url=new URL(source,location.href);}catch{return false;}
+    if(!(url.origin===location.origin&&/^https?:$/.test(url.protocol)||url.protocol==="blob:"&&url.origin===location.origin||
+        url.protocol==="data:"&&/^data:image\/(?:png|jpeg|gif|webp|avif);/i.test(source)))return false;
+    const link=document.createElement("a");link.href=url.href;
+    const nativeName=a?.download||name;
+    const ext=img&&(!/\.[a-z0-9]{1,8}$/i.test(nativeName))?(url.protocol==="data:"?source.match(/^data:image\/(\w+)/i)?.[1]:url.pathname.match(/\.(png|jpe?g|gif|webp|avif)$/i)?.[1]):"";
+    if(img&&!ext&&!/\.[a-z0-9]{1,8}$/i.test(nativeName))return false;
+    const nameExt=nativeName.match(/\.([a-z0-9]{1,12})$/i);
+    link.download=nameExt?forkFilename(nativeName.slice(0,-nameExt[0].length),"attachment").slice(0,90-nameExt[0].length)+nameExt[0]:
+        forkFilename(nativeName,"attachment")+(ext?"."+ext:"");
+    document.body.append(link);try{link.click();}finally{link.remove();}return true;
+}
+let forkActionBusy=false;
+async function forkElementAction(node,adapter,download){
+    if(forkActionBusy||!adapter)return;
+    const path=location.pathname,session=adapter.getSessionId?.();forkActionBusy=true;
+    try{
+        if(download&&node.xaFile){
+            const element=await forkResolveActionElement(node,adapter);
+            if(location.pathname!==path||adapter.getSessionId?.()!==session)return;
+            if(!element||!forkNativeAttachment(element,node.text))Fd("Attachment download unavailable. Use the site's attachment controls.");
+            return;
+        }
+        if(node.xaResponse&&adapter.isGenerating?.())return Fd("Wait until the response finishes before copying or downloading it.");
+        const content=await forkExtractElement(node,adapter);
+        if(location.pathname!==path||adapter.getSessionId?.()!==session)return;
+        if(typeof content!=="string"||!content.trim())return Fd("Complete content unavailable. Scroll to the element and try again.");
+        if(download){
+            const format=forkReadFormat(),ext=node.xaCode?forkCodeExtension(forkCodeMeta(node).language):format==="text"?"txt":"md";
+            forkSaveBlob(!node.xaCode&&format==="text"?forkPlainMarkdown(content):content,
+                forkDownloadName(node.xaResponse&&!node.xaDownloadTitle?{...node,xaDownloadTitle:content.split(/\r?\n/).find(line=>line.trim())?.replace(/^#+\s*/,"")}:node,ext),node.xaCode||ext==="txt"?"text/plain;charset=utf-8":"text/markdown;charset=utf-8");
+        }else{await forkWriteClipboard(content);Fd("Copied",1200);}
+    }catch{Fd(download?"Could not download element":"Could not copy element");}
+    finally{forkActionBusy=false;}
+}
+function ForkElementAction({node,adapter,download=false}){
+    const label=download?"Download "+(node.xaResponse?"response":node.xaCode?"code":node.xaFile?"attachment":"element"):
+        "Copy "+(node.xaResponse?"response":node.xaCode?"code":"section");
+    return r.createElement("button",{type:"button",className:download?"xa-download":node.xaCode?"xa-copy":"xa-section-copy",
+        "aria-label":label,title:label,onClick:event=>{event.stopPropagation();event.preventDefault();forkElementAction(node,adapter,download);}},
+        r.createElement("svg",{width:14,height:14,viewBox:"0 0 16 16","aria-hidden":true,fill:"none",stroke:"currentColor",strokeWidth:1.35,
+            strokeLinecap:"round",strokeLinejoin:"round"},r.createElement("path",{d:download?"M8 1.5v8m-3-3 3 3 3-3M2.5 10v3.5h11V10":"M5 3H3v11h10V3h-2M5.5 1.5h5v3h-5zM5.5 8h5M5.5 11h4"})));
+}
+
 async function forkCopyCode(node) {
     let element=node.element;
     if((node.xaStudioTurn||node.xaStudioGroup) && (!element?.isConnected ||
