@@ -2,6 +2,13 @@
 
 All snapshots are based on the original supplied Ophel Atlas 1.3.12 distribution. Only the full fork on main is actively maintained.
 
+## 1.3.12.8 — virtual reply coverage and hydrated exports (2026-12-22)
+
+- Restore known headingless virtual ChatGPT reply parents in native message-slot order using existing adapter metadata.
+- Resolve exact message targets through the existing virtual navigation probe. Wait for mounted answer content; exclude accessibility author headings from exports.
+- Verified fresh response generation, level filtering, complete and scoped copying, Markdown/TXT/code/native image downloads, scrolling, off-view navigation and AI Studio test-turn deletion in Chromium ScriptCat after the browser restart. r3dfox-specific runtime testing remains outstanding.
+- See [README](README.md#virtual-response-coverage-and-hydrated-export-in-13128) for rationale, limits and detailed test results.
+
 ## 1.3.12.7 — response hierarchy and per-element downloads (2026-12-22)
 
 - Normalize conversation hierarchy independently of native HTML heading ranks; expose complete AI responses at L1, primary sections and code at L2, and nested sections at higher levels. Retain native ranks in document outlines and content extraction.

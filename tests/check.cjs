@@ -1,4 +1,4 @@
-// tests/check.cjs 1.3.12.7 | Offline regression checks for the distributed fork.
+// tests/check.cjs 1.3.12.8 | Offline regression checks for the distributed fork.
 // Node 18+. Use synthetic turns and a mock privileged API. Never contact an AI site.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -87,6 +87,23 @@ assert.equal(env.forkPlainMarkdown("### Heading\n**bold**\n```js\n  a_b = \"**x*
     assert.deepEqual(Array.from(grouped,x=>x.id),["prompt","xa-response:answer","answer::h4-Virtual::0","answer::h6-Mounted::0","xa-response:plain"]);
     assert.equal(grouped[2].xaDepth,2);
     assert.equal(grouped[3].xaDepth,3);
+    // Already-fetched history reports the exact ID even if the answer
+    // contains no headings and its body has never mounted.
+    const next=makeEl(5);
+    api.visibleMessageIds=["prompt","answer","plainPrompt","virtualPlain","nextPrompt","plain"];
+    api.slotByMessageId=new Map(api.visibleMessageIds.map((id,i)=>[id,i]));
+    api.assistantByMessageId.set("virtualPlain",{messageId:"virtualPlain",turnUserMessageId:"plainPrompt",visibleSlot:3});
+    api.assistantByMessageId.set("plain",{messageId:"plain",turnUserMessageId:"nextPrompt",visibleSlot:5});
+    api.assistantMessageIdsByTurnUserId=new Map([["plainPrompt",["virtualPlain"]],["nextPrompt",["plain"]]]);
+    adapter.resolveApiMessageId=el=>el===answer?"answer":el===plain?"plain":null;
+    const history=env.forkGroupResponses([...rows,{id:"plainPrompt",isUserQuery:true,level:0,text:"Earlier prompt",element:null},
+        {id:"nextPrompt",isUserQuery:true,level:0,text:"Next prompt",element:next}],adapter);
+    assert.deepEqual(Array.from(history,x=>x.id),["prompt","xa-response:answer","answer::h4-Virtual::0","answer::h6-Mounted::0",
+        "plainPrompt","xa-response:virtualPlain","nextPrompt","xa-response:plain"]);
+    assert.equal(history[5].xaResponseMessage,"virtualPlain");
+    // A native multi-message turn is not split into guessed virtual parents.
+    api.assistantMessageIdsByTurnUserId.set("plainPrompt",["virtualPlain","sibling"]);
+    assert(!env.forkGroupResponses(rows,adapter).some(x=>x.xaResponseMessage==="virtualPlain"));
     env.document=oldDocument;
 }
 
@@ -259,7 +276,38 @@ assert.equal(recovered.length,2);
 assert.equal(recovered[0].id,"original");
 assert.equal(recovered[1].level,4);
 assert.equal(recovered[1].xaStudioTurn,"turn-mixed");
-testRemove().then(testStudio).then(()=>console.log("Ophel fork checks passed")).catch(error=>{
+async function testVirtualResponse(){
+    location.hostname="chatgpt.com";
+    const previous=env.document;
+    env.document={querySelector:()=>null};
+    const root={isConnected:true,closest:()=>null,parentElement:null,getRootNode:()=>({}),contains:el=>el===body,textContent:"A complete answer"};
+    const body={isConnected:true,contains:()=>false};
+    const meta={messageId:"plain",turnUserMessageId:"prompt",visibleSlot:2,queryIndex:1};
+    const api={sessionId:"current",assistantByMessageId:new Map([["plain",meta]])};
+    let finished=0,probes=0,cancelled=false;
+    const adapter={apiOutlineData:api,getSessionId:()=>"current",startOutlineNavSession:()=>({}),
+        getAssistantResponseElementsForCodeSearch:()=>[root],resolveApiMessageId:el=>el===root?"plain":null,
+        probeAndLocateTarget:async(spec,data)=>{probes++;assert.equal(spec.kind,"message");assert.equal(spec.messageId,"plain");
+            assert.equal(spec.visibleSlot,2);assert.equal(data,api);return {element:body};},
+        isNavStateCancelled:()=>cancelled,finishOutlineNavSession:()=>finished++};
+    const node={xaResponse:true,xaResponseMessage:"plain",text:"AI response"};
+    assert.equal(await env.forkResolveActionElement(node,adapter),root);
+    cancelled=true;
+    assert.equal(await env.forkResolveActionElement(node,adapter),null);
+    assert.equal(await env.forkResolveActionElement({...node,xaResponseMessage:"unknown"},adapter),null);
+    assert.equal(probes,2);assert.equal(finished,2);
+    let responseBody=null;
+    const shell={isConnected:true,matches:()=>true,querySelector:()=>responseBody,textContent:"ChatGPT said:"};
+    assert.equal(env.forkChatResponseReady(shell,adapter,api),false);
+    let attempts=0;
+    assert.equal(await env.forkWaitChatResponse(()=>{
+        if(++attempts===3)responseBody={textContent:"Complete answer"};
+        return shell;
+    },adapter,"current"),shell);
+    assert.equal(attempts,3);
+    env.document=previous;
+}
+testRemove().then(testStudio).then(testVirtualResponse).then(()=>console.log("Ophel fork checks passed")).catch(error=>{
     console.error(error);
     process.exitCode=1;
 });

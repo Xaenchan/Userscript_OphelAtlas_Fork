@@ -1,4 +1,4 @@
-// Ophel Atlas fork 1.3.12.7 | injected inside the upstream strict-mode closure.
+// Ophel Atlas fork 1.3.12.8 | injected inside the upstream strict-mode closure.
 // Keep site data in the existing adapter. Only mounted DOM nodes can supply live
 // code or destructive actions. Never cache conversation text in GM storage here.
 const forkRowsKey = "xaenchan.outlineRows.v1";
@@ -788,6 +788,48 @@ function forkGroupResponses(items,adapter){
             group.rows.push(item);byItem.set(item,group);
         }
     }
+    // ChatGPT's existing API outline indexes all visible assistant messages,
+    // including headingless ones. Such messages have no native outline rows.
+    // Add a parent only for a proven single-answer turn; multi-message turns
+    // retain the mounted grouping rules rather than speculatively splitting.
+    const virtualSlots=[];
+    if(api?.visibleMessageIds&&api.slotByMessageId&&api.assistantMessageIdsByTurnUserId){
+        const groupsByTurn=new Map();
+        for(const group of owners.values()){
+            const turn=adapter.resolveElementTurnKey?.(group.owner);
+            if(turn){const candidates=groupsByTurn.get(turn)||[];candidates.push(group);groupsByTurn.set(turn,candidates);}
+        }
+        for(const message of api.visibleMessageIds){
+            const meta=api.assistantByMessageId.get(message);
+            if(!meta||byMessage.has(message)||api.assistantMessageIdsByTurnUserId.get(meta.turnUserMessageId)?.length!==1)continue;
+            // Keep unknown mounted response ownership conservative: when a
+            // wrapper has the same native user-turn key, reuse that group.
+            const candidates=groupsByTurn.get(meta.turnUserMessageId)||[];
+            if(candidates.length===1){const group=candidates[0];group.messageIds.add(message);byMessage.set(message,group);continue;}
+            if(candidates.length>1)continue;
+            const group={owner:null,parts:[],rows:[],first:-1,messageIds:new Set([message])};
+            byMessage.set(message,group);virtualSlots.push({group,slot:meta.visibleSlot});
+        }
+        // Native API merge is in branch order. Use the same slot order for
+        // known mounted headingless parents and virtual headingless parents.
+        for(const group of owners.values()){
+            if(group.first>=0||!group.messageIds.size)continue;
+            const slot=Math.min(...[...group.messageIds].map(id=>api.slotByMessageId.get(id)??Infinity));
+            if(Number.isFinite(slot))virtualSlots.push({group,slot});
+        }
+        virtualSlots.sort((a,b)=>a.slot-b.slot);
+        // Insert before the next proven message anchor, preserving row order.
+        const anchors=items.flatMap((item,index)=>{
+            const message=item.isUserQuery?item.id:idFromRow(item);
+            const slot=api.slotByMessageId.get(message);
+            return Number.isInteger(slot)?[{slot,index}]:[];
+        });
+        let cursor=0;
+        for(const {group,slot} of virtualSlots){
+            while(cursor<anchors.length&&anchors[cursor].slot<=slot)cursor++;
+            group.first=anchors[cursor]?.index??items.length;
+        }
+    }
     const groups=[...new Set([...owners.values(),...byMessage.values()])];
     // Merge known mounted content in DOM order while keeping virtual anchor
     // order from the adapter. One pass over connected anchors and groups.
@@ -801,6 +843,10 @@ function forkGroupResponses(items,adapter){
         group.first=anchors[cursor]?.index??items.length;
     }
     const addBefore=new Map();
+    // When multiple parents share an insertion point, order known messages
+    // by the upstream slot rather than Map insertion/mount order.
+    const groupSlot=group=>Math.min(...[...group.messageIds].map(id=>api?.slotByMessageId?.get(id)??Infinity));
+    groups.sort((a,b)=>a.first-b.first||(groupSlot(a)-groupSlot(b)||0));
     for(const group of groups){
         if(group.first<0)continue;
         const {owner,parts,rows,messageIds}=group;
@@ -904,7 +950,7 @@ function forkPlainMarkdown(markdown){
 function forkCleanContent(element,adapter){
     const clone=element.cloneNode(true);
     const selector=["button","[role=button]","[hidden]","[inert]","[aria-hidden=true]","ms-chat-turn-options",
-        "ms-thought-chunk","ms-agent-activity-steps",".gh-root",".gh-inline-bookmark",".gh-assistant-mermaid"];
+        "ms-thought-chunk","ms-agent-activity-steps","[data-conversation-role]","[data-markdown-copy=exclude]",".gh-root",".gh-inline-bookmark",".gh-assistant-mermaid"];
     const exclusions=adapter?.getExportConfig?.()?.excludeSelectors;
     for(const entry of Array.isArray(exclusions)?exclusions:typeof exclusions==="string"?[exclusions]:[])if(typeof entry==="string")selector.push(entry);
     for(const rule of selector)try{for(const child of clone.querySelectorAll(rule))child.remove();}catch{}
@@ -925,6 +971,32 @@ function forkCleanContent(element,adapter){
         if(raw===clone){clone.replaceChildren(pre);}else raw.replaceWith(pre);
     }
     return clone;
+}
+// Work transcripts can mount their outer accessibility heading before
+// the response body. A connected wrapper is not sufficient evidence that
+// the requested answer has actually loaded.
+function forkChatResponseReady(root,adapter,api){
+    if(!root?.isConnected)return false;
+    const wrapped=root.matches?.('[data-content-search-unit-key$=":assistant"]');
+    const body=wrapped?root.querySelector("[data-response-body]"):root;
+    if(!body)return false;
+    const content=body.querySelector?.('[data-markdown-text-style="assistant-message"],[data-dil-response],.markdown')||body;
+    if(!content.textContent?.trim()&&!content.querySelector?.("pre,img,table,canvas,svg"))return false;
+    const turn=adapter.findTurnWrapperElement?.(root);
+    return !turn||!adapter.isTurnElementLoadingOrUnhydrated?.(turn,api);
+}
+async function forkWaitChatResponse(getRoot,adapter,session){
+    const api=adapter.apiOutlineData;
+    // Keep the wait bounded and abort on a route/branch change. This is
+    // action-only, not an observer or a recurring idle-time scan.
+    const path=location.pathname;
+    for(let i=0;i<16;i++){
+        if(location.pathname!==path||adapter.getSessionId?.()!==session)return null;
+        const root=getRoot();
+        if(forkChatResponseReady(root,adapter,api))return root;
+        if(i<15)await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    return null;
 }
 function forkMarkdownOf(element,adapter){
     return Fu(forkCleanContent(element,adapter)).trim();
@@ -1006,6 +1078,27 @@ async function forkResolveActionElement(node,adapter){
         const heading=await adapter.resolveOutlineTarget?.(node.xaAnchor);
         return heading&&forkResponseRootFor(heading,adapter);
     }
+    if(node.xaResponse&&node.xaResponseMessage&&location.hostname==="chatgpt.com"){
+        const message=node.xaResponseMessage,api=adapter.apiOutlineData;
+        if(api?.sessionId!==adapter.getSessionId?.()||!api?.assistantByMessageId?.has(message))return null;
+        const meta=api.assistantByMessageId.get(message);
+        // The pinned ChatGPT adapter already supports exact-message probes
+        // for its virtual list. Use its abort/rollback lifecycle rather than
+        // adding a second scrolling loop or guessing a heading.
+        if(!adapter.startOutlineNavSession||!adapter.probeAndLocateTarget||!adapter.finishOutlineNavSession)return null;
+        const state=adapter.startOutlineNavSession();
+        let el;
+        try{
+            const result=await adapter.probeAndLocateTarget({kind:"message",messageId:message,turnKey:meta.turnUserMessageId,
+                visibleSlot:meta.visibleSlot,level:1,text:node.text,queryIndex:meta.queryIndex},api,state,{allowRollbackOnMiss:true});
+            if(!adapter.isNavStateCancelled?.(state))el=result?.element;
+        }finally{adapter.finishOutlineNavSession(state);}
+        if(!el?.isConnected||api.sessionId!==adapter.getSessionId?.())return null;
+        // The native message target may be a body or nested transcript
+        // wrapper. Resolve to a complete root with the same exact message ID.
+        return forkWaitChatResponse(()=>forkResponseRoots(adapter).find(root=>
+            adapter.resolveApiMessageId?.(root,"assistant",api)===message),adapter,api.sessionId);
+    }
     if(!node.xaResponse&&!node.isGhost&&adapter.supportsAsyncOutlineNavigation?.())return adapter.resolveOutlineTarget?.(node);
     return null;
 }
@@ -1026,7 +1119,14 @@ async function forkExtractElement(node,adapter){
             parts=roots.filter(part=>part===target||owner.contains(part));
             if(!parts.length||node.xaParts?.length>parts.length)return null;
         }
-        return parts.map(el=>forkMarkdownOf(el,adapter)).filter(Boolean).join("\n\n");
+        if(location.hostname==="chatgpt.com"){
+            const session=adapter.getSessionId?.();
+            // The initially connected parts can include an unhydrated
+            // Work transcript. Don't serialize its accessibility label.
+            for(const part of parts)if(!await forkWaitChatResponse(()=>part,adapter,session))return null;
+        }
+        const content=parts.map(el=>forkMarkdownOf(el,adapter));
+        return content.every(Boolean)?content.join("\n\n"):null;
     }
     const element=await forkResolveActionElement(node,adapter);
     if(!element)return null;
